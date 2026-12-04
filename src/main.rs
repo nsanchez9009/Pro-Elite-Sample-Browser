@@ -6,15 +6,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod analysis;
-mod app;
 mod audio;
-mod drag_out;
 mod favorites;
 mod library;
 mod naming;
 mod scan;
 mod settings;
 mod store;
+mod ui;
 
 use std::path::PathBuf;
 
@@ -43,6 +42,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "cratedig",
         options,
-        Box::new(|cc| Ok(Box::new(app::App::new(cc, extra_places)))),
+        Box::new(|cc| Ok(Box::new(ui::App::new(cc, extra_places)))),
     )
 }

@@ -9,7 +9,7 @@ use raw_window_handle::HasWindowHandle;
 
 /// Small icon shown under the cursor while dragging.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-const ICON_PNG: &[u8] = include_bytes!("../assets/drag-icon.png");
+const ICON_PNG: &[u8] = include_bytes!("../../assets/drag-icon.png");
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn start(window: &impl HasWindowHandle, file: PathBuf) -> Result<(), String> {

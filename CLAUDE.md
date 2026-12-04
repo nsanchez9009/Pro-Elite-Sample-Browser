@@ -20,8 +20,9 @@ bottom. For anyone who makes music; macOS and Windows releases, Linux from sourc
   `mod.rs` (Analyzer: background workers, pause, priority), `eval.rs` (ignored accuracy harness)
 - `src/audio.rs`: symphonia decode, peaks, rodio playback (loop, seek); device closes after 20 s idle
 - `src/favorites.rs`, `src/settings.rs`, `src/store.rs`: saved state, atomic writes
-- `src/app.rs`: the UI (actions collected during drawing, applied after)
-- Packaging: `scripts/bundle-macos.sh`, `packaging/macos/Info.plist`, `.github/workflows/`
+- `src/ui/`: the UI. `mod.rs` = App state, actions (collected while drawing, applied after), background polling;
+  `top_bar`/`sidebar`/`list`/`bottom_bar` = screen parts (`impl App`); `widgets`, `theme`, `platform` (OS wording, reveal), `format`, `drag_out`
+- Packaging: `packaging/macos/` (bundle.sh, Info.plist), `.github/workflows/`
 
 ## Conventions
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (CI runs all three on mac/win/linux).

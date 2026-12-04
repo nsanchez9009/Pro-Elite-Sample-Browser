@@ -49,13 +49,12 @@ cargo test --release eval_library -- --ignored --nocapture   # score (seconds)
 | `src/analysis/` | Audio features, tempo/key, classification, analysis cache, background analyzer |
 | `src/audio.rs` | Decoding, waveform peaks, playback |
 | `src/favorites.rs`, `src/settings.rs`, `src/store.rs` | Saved state |
-| `src/drag_out.rs` | Dragging files into other apps (macOS, Windows) |
-| `src/app.rs` | The window |
+| `src/ui/` | The window: `mod.rs` holds the state and actions, one file per part of the screen, `drag_out.rs` hands drags to the OS |
 
 ## Releases
 
 Pushing a `v*` tag builds a universal macOS app and a Windows exe into a draft
-GitHub release (`.github/workflows/release.yml`). `scripts/bundle-macos.sh`
+GitHub release (`.github/workflows/release.yml`). `packaging/macos/bundle.sh`
 builds the macOS app locally.
 
 By contributing you agree your work is licensed under GPL-3.0-or-later.

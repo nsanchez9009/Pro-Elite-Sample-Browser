@@ -1,9 +1,9 @@
 #!/bin/sh
 # Builds a universal cratedig.app and zips it into dist/.
-#   scripts/bundle-macos.sh 0.1.0
+#   packaging/macos/bundle.sh 0.1.0
 set -eu
-version="${1:?usage: bundle-macos.sh VERSION}"
-cd "$(dirname "$0")/.."
+version="${1:?usage: packaging/macos/bundle.sh VERSION}"
+cd "$(dirname "$0")/../.."
 
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
     rustup target add "$target" >/dev/null
