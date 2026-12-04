@@ -17,8 +17,8 @@ use eframe::egui::{
 use crate::audio::{Clip, Loader, Preview};
 use crate::drag_out;
 use crate::labels::{Label, Labels};
-use crate::library::{FolderId, Library, SampleId, Scope, SortKey, display_name};
-use crate::naming::{Group, Kind};
+use crate::library::{FolderId, Library, SampleId, Scope, SortKey, TagCounts, TagFilter, display_name};
+use crate::naming::{Category, Group, Kind};
 use crate::scan::{IndexEvent, Indexer};
 use crate::store;
 
@@ -41,12 +41,14 @@ mod theme {
     pub const WAVE_BG: Color32 = Color32::from_rgb(0x19, 0x19, 0x19);
     pub const PLAYHEAD: Color32 = Color32::from_rgb(0xF2, 0x8C, 0x28);
     pub const TAG_BG: Color32 = Color32::from_rgb(0x3A, 0x3A, 0x3A);
+    pub const TAG_HOVER: Color32 = Color32::from_rgb(0x46, 0x46, 0x46);
 }
 
 /// Something the user did while a frame was being drawn. Collected during
 /// drawing (which borrows the library) and applied afterwards.
 enum Action {
     Scope(Scope),
+    TagFilter(TagFilter),
     Select { id: SampleId, play: bool },
     Drag(SampleId),
     Label(SampleId, Option<Label>),
@@ -74,6 +76,11 @@ pub struct App {
 
     scope: Scope,
     search: String,
+    /// The chips above the list. Kept when the scope changes, so "only
+    /// kicks" carries from folder to folder.
+    tag_filter: TagFilter,
+    /// What each chip would show for the current scope and search.
+    tag_counts: TagCounts,
     sort: SortKey,
     ascending: bool,
     visible: Vec<SampleId>,
@@ -154,6 +161,8 @@ impl App {
             scanning: false,
             scope: Scope::All,
             search: String::new(),
+            tag_filter: TagFilter::default(),
+            tag_counts: TagCounts::default(),
             sort: SortKey::Name,
             ascending: true,
             visible: Vec::new(),
@@ -311,6 +320,10 @@ impl App {
                 self.scope = scope;
                 self.visible_dirty = true;
             }
+            Action::TagFilter(filter) => {
+                self.tag_filter = filter;
+                self.visible_dirty = true;
+            }
             Action::Select { id, play } => self.select(id, play),
             Action::Drag(id) => {
                 self.selected = Some(id);
@@ -435,6 +448,7 @@ impl App {
         if self.visible_dirty {
             self.visible_dirty = false;
             self.library.query(self.scope, &self.search, &mut self.visible);
+            self.tag_counts = self.library.filter_tags(&mut self.visible, self.tag_filter);
             if (self.sort, self.ascending) != (SortKey::Name, true) {
                 self.library.sort(&mut self.visible, self.sort, self.ascending);
             }
@@ -639,6 +653,7 @@ impl App {
             return;
         }
 
+        self.tag_bar(ui, actions);
         self.list_header(ui, actions);
 
         let gap = ui.spacing().item_spacing.y;
@@ -667,6 +682,52 @@ impl App {
         });
         self.list_view = (output.state.clamped_offset().y, output.inner_rect.height());
         ui.spacing_mut().item_spacing.y = gap;
+    }
+
+    /// Clickable tag chips: click one to see only that, Cmd-click (Ctrl on
+    /// other systems) to pick several, click again to undo.
+    fn tag_bar(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let filter = self.tag_filter;
+        let counts = &self.tag_counts;
+        let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(6, 5))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                    for kind in [Kind::OneShot, Kind::Loop] {
+                        let on = filter.kind == Some(kind);
+                        let text = kind.label().unwrap_or_default();
+                        if tag_chip(ui, text, counts.kind(kind), on).clicked() {
+                            let mut next = filter;
+                            next.kind = if on { None } else { Some(kind) };
+                            actions.push(Action::TagFilter(next));
+                        }
+                    }
+                    ui.add_space(6.0);
+                    for c in Category::ALL {
+                        let (on, n) = (filter.has(c), counts.category(c));
+                        // Hide tags this listing doesn't have, unless chosen,
+                        // so a chosen chip can always be clicked off.
+                        if n == 0 && !on {
+                            continue;
+                        }
+                        let resp = tag_chip(ui, c.label(), n, on).on_hover_text(MULTI_HINT);
+                        if resp.clicked() {
+                            let mut next = filter;
+                            if add {
+                                next.toggle(c);
+                            } else {
+                                next.only(c);
+                            }
+                            actions.push(Action::TagFilter(next));
+                        }
+                    }
+                    if !filter.is_empty() && tag_chip(ui, "Clear", 0, false).clicked() {
+                        actions.push(Action::TagFilter(TagFilter::default()));
+                    }
+                });
+            });
     }
 
     fn list_header(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -987,6 +1048,39 @@ impl<'a> NavRow<'a> {
     }
 }
 
+/// A tag with its count ("Kick 1,203"), highlighted when chosen. A count of
+/// 0 is left out, for chips like "Clear".
+fn tag_chip(ui: &mut Ui, text: &str, count: u32, on: bool) -> egui::Response {
+    let font = FontId::proportional(11.0);
+    let (fg, dim) = if on {
+        (theme::SELECTED_TEXT, theme::SELECTED_TEXT)
+    } else {
+        (theme::TEXT, theme::DIM)
+    };
+    let mut job = egui::text::LayoutJob::default();
+    job.append(text, 0.0, egui::TextFormat::simple(font.clone(), fg));
+    if count > 0 {
+        job.append(
+            &fmt_count(count as usize),
+            5.0,
+            egui::TextFormat::simple(font, dim),
+        );
+    }
+    let galley = ui.painter().layout_job(job);
+    let pad = Vec2::new(6.0, 2.0);
+    let (rect, resp) = ui.allocate_exact_size(galley.size() + 2.0 * pad, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let fill = match (on, resp.hovered()) {
+            (true, _) => theme::SELECTED,
+            (false, true) => theme::TAG_HOVER,
+            (false, false) => theme::TAG_BG,
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(3), fill);
+        ui.painter().galley(rect.min + pad, galley, fg);
+    }
+    resp
+}
+
 fn sort_arrow(painter: &egui::Painter, center: Pos2, ascending: bool, color: Color32) {
     let (w, h) = (3.5, 2.5);
     let dir = if ascending { -1.0 } else { 1.0 };
@@ -1049,6 +1143,11 @@ fn apply_style(ctx: &egui::Context) {
 const SEARCH_HINT: &str = "Search (Cmd+F)";
 #[cfg(not(target_os = "macos"))]
 const SEARCH_HINT: &str = "Search (Ctrl+F)";
+
+#[cfg(target_os = "macos")]
+const MULTI_HINT: &str = "Cmd-click to pick several";
+#[cfg(not(target_os = "macos"))]
+const MULTI_HINT: &str = "Ctrl-click to pick several";
 
 #[cfg(target_os = "macos")]
 const REVEAL_LABEL: &str = "Show in Finder";

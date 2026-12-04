@@ -98,6 +98,27 @@ impl Group {
 }
 
 impl Category {
+    /// Every category, in display order; `ALL[c as usize] == c`.
+    pub const ALL: [Self; 17] = [
+        Self::Kick,
+        Self::Snare,
+        Self::Clap,
+        Self::HiHat,
+        Self::Cymbal,
+        Self::Tom,
+        Self::Percussion,
+        Self::Bass808,
+        Self::Bass,
+        Self::Synth,
+        Self::Keys,
+        Self::Pad,
+        Self::Vocal,
+        Self::Guitar,
+        Self::Strings,
+        Self::Brass,
+        Self::Fx,
+    ];
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::Kick => "Kick",
@@ -150,27 +171,8 @@ impl Category {
     }
 
     pub const fn from_u8(v: u8) -> Option<Self> {
-        const ALL: [Category; 17] = [
-            Category::Kick,
-            Category::Snare,
-            Category::Clap,
-            Category::HiHat,
-            Category::Cymbal,
-            Category::Tom,
-            Category::Percussion,
-            Category::Bass808,
-            Category::Bass,
-            Category::Synth,
-            Category::Keys,
-            Category::Pad,
-            Category::Vocal,
-            Category::Guitar,
-            Category::Strings,
-            Category::Brass,
-            Category::Fx,
-        ];
-        if (v as usize) < ALL.len() {
-            Some(ALL[v as usize])
+        if (v as usize) < Self::ALL.len() {
+            Some(Self::ALL[v as usize])
         } else {
             None
         }

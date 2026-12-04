@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::labels::Label;
-use crate::naming::{self, Group, Kind, Tags};
+use crate::naming::{self, Category, Group, Kind, Tags};
 
 pub type SampleId = u32;
 pub type FolderId = u32;
@@ -58,6 +58,61 @@ pub enum Scope {
     Kind(Kind),
     Folder(FolderId),
     Label(Label),
+}
+
+/// Narrows a listing by tag, on top of the sidebar scope and the search.
+/// Chosen categories combine with "or"; the kind must match as well.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TagFilter {
+    /// Bit `c as usize` is set when category `c` is chosen. None set = any.
+    categories: u32,
+    pub kind: Option<Kind>,
+}
+
+impl TagFilter {
+    pub const fn is_empty(self) -> bool {
+        self.categories == 0 && self.kind.is_none()
+    }
+
+    pub const fn has(self, c: Category) -> bool {
+        self.categories & category_bit(c) != 0
+    }
+
+    /// Adds or removes one category, keeping the others.
+    pub const fn toggle(&mut self, c: Category) {
+        self.categories ^= category_bit(c);
+    }
+
+    /// Chooses only `c`, or nothing if `c` was already the only choice.
+    pub const fn only(&mut self, c: Category) {
+        let bit = category_bit(c);
+        self.categories = if self.categories == bit { 0 } else { bit };
+    }
+
+    fn category_ok(self, tags: Tags) -> bool {
+        self.categories == 0 || tags.category.is_some_and(|c| self.has(c))
+    }
+
+    fn kind_ok(self, tags: Tags) -> bool {
+        self.kind.is_none_or(|k| tags.kind == k)
+    }
+}
+
+/// How many samples of a listing each tag chip would show.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TagCounts {
+    categories: [u32; Category::ALL.len()],
+    kinds: [u32; 3],
+}
+
+impl TagCounts {
+    pub const fn category(&self, c: Category) -> u32 {
+        self.categories[c as usize]
+    }
+
+    pub const fn kind(&self, k: Kind) -> u32 {
+        self.kinds[kind_index(k)]
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -236,6 +291,26 @@ impl Library {
             }
         }));
         self.sort(out, SortKey::Name, true);
+    }
+
+    /// Keeps the samples in `ids` that pass `filter`, in order, and counts
+    /// what each chip would show: category counts apply the kind filter but
+    /// not the category one, and kind counts the other way round, so a count
+    /// is what clicking that chip adds or leaves.
+    pub fn filter_tags(&self, ids: &mut Vec<SampleId>, filter: TagFilter) -> TagCounts {
+        let mut counts = TagCounts::default();
+        ids.retain(|&id| {
+            let tags = self.samples[id as usize].tags;
+            let (category_ok, kind_ok) = (filter.category_ok(tags), filter.kind_ok(tags));
+            if kind_ok && let Some(c) = tags.category {
+                counts.categories[c as usize] += 1;
+            }
+            if category_ok {
+                counts.kinds[kind_index(tags.kind)] += 1;
+            }
+            category_ok && kind_ok
+        });
+        counts
     }
 
     pub fn sort(&self, ids: &mut [SampleId], key: SortKey, ascending: bool) {
@@ -418,6 +493,10 @@ const fn kind_index(k: Kind) -> usize {
     k as usize
 }
 
+const fn category_bit(c: Category) -> u32 {
+    1 << c as u32
+}
+
 fn arena_offset(s: &str) -> u32 {
     to_u32(s.len())
 }
@@ -514,6 +593,51 @@ mod tests {
 
         lib.query(Scope::All, "nothing matches", &mut out);
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn tag_filter_and_counts() {
+        let lib = sample_lib();
+        let all = |out: &mut Vec<SampleId>| lib.query(Scope::All, "", out);
+        let mut out = Vec::new();
+
+        all(&mut out);
+        let counts = lib.filter_tags(&mut out, TagFilter::default());
+        assert_eq!(out.len(), lib.len());
+        assert_eq!(counts.category(Category::Kick), 2);
+        assert_eq!(counts.category(Category::Snare), 1);
+        assert_eq!(counts.category(Category::Brass), 0);
+        assert_eq!(counts.kind(Kind::Loop), 1);
+
+        // One category, then a second one with "or".
+        let mut filter = TagFilter::default();
+        filter.only(Category::Kick);
+        all(&mut out);
+        lib.filter_tags(&mut out, filter);
+        assert_eq!(names(&lib, &out), ["kick 1.wav", "Kick 2.wav"]);
+        filter.toggle(Category::Snare);
+        all(&mut out);
+        let counts = lib.filter_tags(&mut out, filter);
+        assert_eq!(names(&lib, &out), ["kick 1.wav", "Kick 2.wav", "Snare 2.wav"]);
+        // Category counts ignore the category filter itself.
+        assert_eq!(counts.category(Category::Clap), 1);
+        assert_eq!(counts.kind(Kind::Loop), 0);
+
+        // The kind narrows the categories, and their counts.
+        filter = TagFilter {
+            kind: Some(Kind::Loop),
+            ..TagFilter::default()
+        };
+        all(&mut out);
+        let counts = lib.filter_tags(&mut out, filter);
+        assert_eq!(names(&lib, &out), ["Synth Loop 124bpm.wav"]);
+        assert_eq!(counts.category(Category::Kick), 0);
+
+        // Clicking the only chosen category again clears it.
+        filter = TagFilter::default();
+        filter.only(Category::Kick);
+        filter.only(Category::Kick);
+        assert!(filter.is_empty());
     }
 
     #[test]
