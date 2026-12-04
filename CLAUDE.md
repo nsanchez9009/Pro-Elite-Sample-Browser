@@ -8,7 +8,8 @@ Open-source (GPL-3.0-or-later) sample browser laid out like Ableton's browser:
 Places + Library sidebar, Name/Size list, tags + waveform + playback at the
 bottom. For anyone who makes music; macOS and Windows releases, Linux from source.
 Owner is new-ish to the stack: explain decisions in plain chat, keep internal notes terse.
-Solo project: open source (GPL) but no outside contributions; don't add contributor docs/templates.
+Solo project: open source (GPL) but no outside contributions. Docs: README (short) + this file only;
+don't add CONTRIBUTING/SECURITY/other docs.
 
 ## Decided (don't revisit)
 - Rust + egui (eframe, glow). Near-zero resources; no idle repaints or CPU.
@@ -42,7 +43,7 @@ ui → all. A new top-level module needs a line in `ALLOWED`.
 4. `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`,
    `cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings`,
    `cargo deny check` if dependencies changed.
-5. Update README (user-visible), DEVELOPMENT/this file (structure), SECURITY.md (new inputs).
+5. README only if users need it (keep it tiny, casual, no internals); this file for structure.
 6. Commit (noreply email), then ASK before push, merge, tag/release, or repo settings.
    Prefer push branch → PR → CI green → merge.
 
@@ -61,7 +62,8 @@ ui → all. A new top-level module needs a line in `ALLOWED`.
 ## Conventions
 - egui 0.38: `App::ui`, `Panel::left(..).show(ui, ..)`, `ui.scope_id()` (not `ui.id()`/`Id::new`).
   Check the crate source in `~/.cargo/registry` when unsure.
-- Accuracy eval: DEVELOPMENT.md (`eval_analyze`, then `eval_library`). Last: drums ~49 %,
+- Accuracy eval: `CRATEDIG_EVAL_DIR=<samples> CRATEDIG_EVAL_CACHE=/tmp/e.bin cargo test --release
+  eval_analyze -- --ignored --nocapture`, then `eval_library` (same). Last: drums ~49 %,
   loop/one-shot 99 %, BPM 81 %, key 54 % of given.
 - macOS app: `packaging/macos/bundle.sh VERSION`. Release: push tag `v*` → draft release.
 - Owner tries builds via `packaging/macos/dev.sh` (→ ~/Applications/Pro Elite Sample Browser Dev.app). Rerun it
