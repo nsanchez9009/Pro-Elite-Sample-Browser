@@ -1,6 +1,6 @@
 #!/bin/sh
-# Renders packaging/icon/icon.svg into the app icons (macOS only: uses the
-# system's SVG renderer and iconutil). Run after editing the SVG and commit
+# Renders packaging/icon/icon.png (or icon.svg) into the app icons (macOS only: uses the
+# system image renderer and iconutil). Run after changing the icon and commit
 # the results:
 #   packaging/macos/cratedig.icns   macOS app
 #   packaging/windows/cratedig.ico  Windows exe
@@ -10,7 +10,9 @@ cd "$(dirname "$0")/../.."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-render() { swift packaging/icon/render.swift packaging/icon/icon.svg "$2" "$1"; }
+src=packaging/icon/icon.png
+[ -f "$src" ] || src=packaging/icon/icon.svg
+render() { swift packaging/icon/render.swift "$src" "$2" "$1"; }
 
 set_dir="$tmp/cratedig.iconset"
 mkdir "$set_dir"

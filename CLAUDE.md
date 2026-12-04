@@ -59,7 +59,7 @@ ui → all. A new top-level module needs a line in `ALLOWED`.
   loop/one-shot 99 %, BPM 81 %, key 54 % of given.
 - macOS app: `packaging/macos/bundle.sh VERSION`. Release: push tag `v*` → draft release.
 - Owner tries builds via `packaging/macos/dev.sh` (→ ~/Applications/cratedig Dev.app). Rerun it
-  after finishing a change so the owner's copy is current. Icon: edit packaging/icon/icon.svg,
+  after finishing a change so the owner's copy is current. Icon: replace packaging/icon/icon.png (owner's own picture),
   run packaging/icon/build.sh.
 
 ## Backlog (known, deferred)
