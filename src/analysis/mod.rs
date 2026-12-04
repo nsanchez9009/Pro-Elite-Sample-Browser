@@ -257,6 +257,17 @@ impl Queue {
     }
 }
 
+// One malformed file must not take the app down (and again at every launch,
+// since it is never cached): decoder panics are caught per file.
+const _: () = assert!(cfg!(panic = "unwind"), "analysis needs panic = \"unwind\"");
+
+/// Runs `f`, treating a panic as "couldn't read the file".
+fn guarded<T>(f: impl FnOnce() -> Option<T>) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .ok()
+        .flatten()
+}
+
 /// Shortest file that could be a loop: one bar at 180 BPM is 1.33 s.
 const MIN_LOOP_S: f32 = 1.2;
 
@@ -373,7 +384,9 @@ impl Job {
                             return;
                         }
                         let Some(i) = queue.next(&run) else { return };
-                        let result = queue.path(i).and_then(|p| listen(&p, &mut buf, &decoded));
+                        let result = queue
+                            .path(i)
+                            .and_then(|p| guarded(|| listen(&p, &mut buf, &decoded)));
                         if rtx.send((i, result)).is_err() {
                             return;
                         }
@@ -565,6 +578,12 @@ mod tests {
     use crate::analysis::classify::rule_kind;
     use crate::analysis::features::{Features, synth};
     use crate::naming::Kind;
+
+    #[test]
+    fn a_panicking_decode_is_an_unreadable_file() {
+        assert_eq!(guarded(|| -> Option<u8> { panic!("decoder bug") }), None);
+        assert_eq!(guarded(|| Some(3)), Some(3));
+    }
 
     #[test]
     fn tempo_runs_on_anything_long_enough_to_be_a_loop() {
