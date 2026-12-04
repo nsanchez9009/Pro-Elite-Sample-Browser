@@ -20,7 +20,8 @@ Get it from [Releases](https://github.com/nsanchez9009/Pro-Elite-Sample-Browser/
 ## Use
 
 Drag a sample folder onto the window. Click a sample to hear it, drag it into
-your DAW. Space plays/stops, arrow keys move through the list.
+your DAW. Space plays/stops, arrow keys move through the list. Click **Key** to
+see only loops and sounds in your track's key (or its relative), surest first.
 
 ## Build it yourself
 

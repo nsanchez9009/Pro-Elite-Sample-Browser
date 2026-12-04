@@ -26,7 +26,8 @@ ui/        window. mod.rs = App state, Action enum (collected while drawing, app
            widgets, theme (Dark/Light `Palette`; read colors via `theme::pal()`, never hard-code),
            platform (OS wording, reveal), format, drag_out, widen (edge tab: widen/snap back),
            frame (borderless: drag bars, close, edge resize except macOS)
-analysis/  listening: features (STFT/YIN/onsets/MFCC), tempo (bpm-key), classify (rules +
+analysis/  listening: features (STFT/YIN/onsets/MFCC), tempo (bpm-key, tempo only),
+           keynet (loop keys: KeyNet CNN, MIT weights in assets/keynet, librosa-equal CQT), classify (rules +
            softmax model, `combine` merges with names), cache (analysis.bin), mod (Analyzer
            workers), eval (ignored accuracy harness)
 library/   mod (index, search, filters, favorites flags), naming (tags from names), scan (walk, index.bin)
@@ -64,7 +65,8 @@ ui → all. A new top-level module needs a line in `ALLOWED`.
   Check the crate source in `~/.cargo/registry` when unsure.
 - Accuracy eval: `CRATEDIG_EVAL_DIR=<samples> CRATEDIG_EVAL_CACHE=/tmp/e.bin cargo test --release
   eval_analyze -- --ignored --nocapture`, then `eval_library` (same). Last: drums ~49 %,
-  loop/one-shot 99 %, BPM 81 %, key 54 % of given.
+  loop/one-shot 99 %, BPM 81 %. Keys: `dump_keys` (same env + CRATEDIG_KEY_DUMP=out.tsv) →
+  melodic loops right-or-relative 78 %; KEY_MIN_CONF 0.2 keeps 93 % of them. KeyNet ~2.7× analysis time.
 - macOS app: `packaging/macos/bundle.sh VERSION`. Release: push tag `v*` → draft release.
 - Owner tries builds via `packaging/macos/dev.sh` (→ ~/Applications/Pro Elite Sample Browser Dev.app). Rerun it
   after finishing a change so the owner's copy is current. Icon: replace packaging/icon/icon.png (owner's own picture),
