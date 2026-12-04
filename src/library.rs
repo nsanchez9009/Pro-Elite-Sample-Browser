@@ -37,6 +37,7 @@ struct Sample {
     /// Start of the lowercased file name in `Library::names_lower`.
     lower_start: u32,
     size: u64,
+    mtime: u64,
     tags: Tags,
 }
 
@@ -184,6 +185,7 @@ impl Library {
                 name_start: start + to_u32(name_off),
                 lower_start,
                 size: e.size,
+                mtime: e.mtime,
                 tags,
             });
         }
@@ -405,6 +407,38 @@ impl Library {
 
     pub fn tags(&self, id: SampleId) -> Tags {
         self.samples[id as usize].tags
+    }
+
+    /// Replaces tags (e.g. with what analysis heard) and keeps the sidebar
+    /// counts in step.
+    pub fn set_tags(&mut self, updates: &[(SampleId, Tags)]) {
+        for &(id, tags) in updates {
+            let Some(s) = self.samples.get(id as usize) else {
+                continue;
+            };
+            let old = s.tags;
+            if old == tags {
+                continue;
+            }
+            self.count(old, -1);
+            self.count(tags, 1);
+            self.samples[id as usize].tags = tags;
+        }
+    }
+
+    pub fn mtime(&self, id: SampleId) -> u64 {
+        self.samples[id as usize].mtime
+    }
+
+    pub fn root_of(&self, id: SampleId) -> u16 {
+        self.samples[id as usize].root
+    }
+
+    /// What identifies a file's content for the analysis cache:
+    /// (root, relative path, size, mtime).
+    pub fn analysis_key(&self, id: SampleId) -> (u16, &str, u64, u64) {
+        let s = &self.samples[id as usize];
+        (s.root, self.rel_path(id), s.size, s.mtime)
     }
 
     pub fn label(&self, id: SampleId) -> Option<Label> {
@@ -744,6 +778,34 @@ mod tests {
             assert_eq!(lib.folder_at(root, &trail), Some(id));
         }
         assert_eq!(lib.folder_at(0, &["Nope".to_owned()]), None);
+    }
+
+    #[test]
+    fn set_tags_updates_counts_and_queries() {
+        let mut entries = vec![entry(0, "top.wav", 10)];
+        entries[0].mtime = 77;
+        let mut lib = sample_lib();
+        let top = (0..lib.len() as SampleId)
+            .find(|&id| lib.rel_path(id) == "top.wav")
+            .unwrap();
+        assert_eq!(lib.analysis_key(top), (0, "top.wav", 10, 0));
+        let pads = lib.group_count(Group::Pads);
+        let mut tags = lib.tags(top);
+        tags.kind = Kind::Loop;
+        tags.categories = CategorySet::only(Category::Pad);
+        tags.primary = Some(Category::Pad);
+        lib.set_tags(&[(top, tags)]);
+        assert_eq!(lib.tags(top), tags);
+        assert_eq!(lib.kind_count(Kind::Loop), 2);
+        assert_eq!(lib.group_count(Group::Pads), pads + 1);
+        let mut out = Vec::new();
+        lib.query(Scope::Group(Group::Pads), "", &mut out);
+        assert!(out.contains(&top));
+        assert_eq!(lib.root_of(top), 0);
+
+        let lib = Library::build(vec!["/r".into()], vec![true], entries);
+        assert_eq!(lib.mtime(0), 77);
+        assert_eq!(lib.analysis_key(0), (0, "top.wav", 10, 77));
     }
 
     #[test]
