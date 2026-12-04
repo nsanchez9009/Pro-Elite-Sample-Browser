@@ -1,7 +1,8 @@
 # cratedig: context for Claude Code
 
 Shown to people as "Pro Elite Sample Browser" (window title, app bundle, exe, README). Internally still
-cratedig: crate, binary, data folder, bundle id, repo. Don't rename the data folder.
+cratedig: crate, binary, data folder, bundle id, local folder. GitHub repo: nsanchez9009/Pro-Elite-Sample-Browser.
+Don't rename the data folder.
 
 Open-source (GPL-3.0-or-later) sample browser laid out like Ableton's browser:
 Places + Library sidebar, Name/Size list, tags + waveform + playback at the

@@ -18,7 +18,7 @@ Runs on macOS and Windows (Linux builds from source).
 ## Install
 
 Download the latest release from the
-[Releases page](https://github.com/nsanchez9009/cratedig/releases).
+[Releases page](https://github.com/nsanchez9009/Pro-Elite-Sample-Browser/releases).
 
 **macOS:** unzip and move `Pro Elite Sample Browser.app` to Applications. The app isn't
 notarized by Apple, so the first launch is blocked: open **System Settings →
