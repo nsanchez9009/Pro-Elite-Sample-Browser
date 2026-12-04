@@ -59,6 +59,8 @@ enum Action {
     Sort(SortKey),
     /// A new random order.
     Shuffle,
+    /// Play or stop the selected sample.
+    TogglePlay,
     /// Play the selected sample from this fraction of its length.
     PlayAt(f32),
     RemovePlace(usize),
@@ -103,7 +105,6 @@ pub struct App {
     /// Decode in flight: request id, sample, play when ready.
     pending: Option<(u64, SampleId, bool)>,
     clip: Option<(SampleId, Arc<Clip>)>,
-    auto_preview: bool,
 
     status: Option<String>,
 }
@@ -181,7 +182,6 @@ impl App {
             preview: Preview::default(),
             pending: None,
             clip: None,
-            auto_preview: true,
             status,
         };
         if added {
@@ -317,7 +317,7 @@ impl App {
             None => 0,
         };
         self.scroll_to_selected = true;
-        self.select(self.visible[pos], self.auto_preview);
+        self.select(self.visible[pos], true);
     }
 
     fn apply(&mut self, action: Action, frame: &eframe::Frame) {
@@ -353,6 +353,7 @@ impl App {
                 self.library.sort(&mut self.visible, self.sort, self.ascending);
                 self.scroll_to_selected = true;
             }
+            Action::TogglePlay => self.toggle_play(),
             Action::Shuffle => {
                 let prev = match self.sort {
                     SortKey::Shuffle(seed) => seed,
@@ -739,7 +740,7 @@ impl App {
             for kind in [Kind::OneShot, Kind::Loop] {
                 let on = filter.kind == Some(kind);
                 let text = kind.label().unwrap_or_default();
-                if tag_chip(ui, text, counts.kind(kind), on).clicked() {
+                if tag_chip(ui, text, counts.kind(kind), on, Sense::click()).clicked() {
                     let mut next = filter;
                     next.kind = if on { None } else { Some(kind) };
                     actions.push(Action::TagFilter(next));
@@ -753,7 +754,7 @@ impl App {
                 if n == 0 && !on {
                     continue;
                 }
-                let resp = tag_chip(ui, c.label(), n, on).on_hover_text(MULTI_HINT);
+                let resp = tag_chip(ui, c.label(), n, on, Sense::click()).on_hover_text(MULTI_HINT);
                 if resp.clicked() {
                     let mut next = filter;
                     if add {
@@ -764,7 +765,7 @@ impl App {
                     actions.push(Action::TagFilter(next));
                 }
             }
-            if !filter.is_empty() && tag_chip(ui, "Clear", 0, false).clicked() {
+            if !filter.is_empty() && tag_chip(ui, "Clear", 0, false, Sense::click()).clicked() {
                 actions.push(Action::TagFilter(TagFilter::default()));
             }
         });
@@ -863,10 +864,7 @@ impl App {
         if resp.drag_started() {
             actions.push(Action::Drag(id));
         } else if resp.clicked() {
-            actions.push(Action::Select {
-                id,
-                play: self.auto_preview,
-            });
+            actions.push(Action::Select { id, play: true });
         }
         resp.context_menu(|ui| {
             ui.menu_button("Color", |ui| {
@@ -893,24 +891,19 @@ impl App {
     fn bottom_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let preview = egui::Button::selectable(self.auto_preview, "Preview").small();
-            if ui
-                .add(preview)
-                .on_hover_text("Play samples when you select them")
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let playing = self.preview.is_playing();
+            let hint = if playing { "Stop (Space)" } else { "Play (Space)" };
+            if transport_button(ui, playing, self.selected.is_some())
+                .on_hover_text(hint)
                 .clicked()
             {
-                self.auto_preview = !self.auto_preview;
+                actions.push(Action::TogglePlay);
             }
-            ui.label(egui::RichText::new("Tags:").color(theme::DIM).small());
+            ui.add_space(4.0);
             if let Some(id) = self.selected {
                 for tag in tag_texts(&self.library, id) {
-                    egui::Frame::new()
-                        .fill(theme::TAG_BG)
-                        .corner_radius(3)
-                        .inner_margin(egui::Margin::symmetric(5, 1))
-                        .show(ui, |ui| {
-                            ui.label(egui::RichText::new(tag).color(theme::TEXT).small())
-                        });
+                    tag_chip(ui, &tag, 0, false, Sense::hover());
                 }
             }
             // Messages live down here so they never shift the list around.
@@ -1106,7 +1099,7 @@ impl<'a> NavRow<'a> {
 
 /// A tag with its count ("Kick 1,203"), highlighted when chosen. A count of
 /// 0 is left out, for chips like "Clear".
-fn tag_chip(ui: &mut Ui, text: &str, count: u32, on: bool) -> egui::Response {
+fn tag_chip(ui: &mut Ui, text: &str, count: u32, on: bool, sense: Sense) -> egui::Response {
     let font = FontId::proportional(11.0);
     let (fg, dim) = if on {
         (theme::SELECTED_TEXT, theme::SELECTED_TEXT)
@@ -1124,9 +1117,9 @@ fn tag_chip(ui: &mut Ui, text: &str, count: u32, on: bool) -> egui::Response {
     }
     let galley = ui.painter().layout_job(job);
     let pad = Vec2::new(6.0, 2.0);
-    let (rect, resp) = ui.allocate_exact_size(galley.size() + 2.0 * pad, Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(galley.size() + 2.0 * pad, sense);
     if ui.is_rect_visible(rect) {
-        let fill = match (on, resp.hovered()) {
+        let fill = match (on, resp.hovered() && sense.senses_click()) {
             (true, _) => theme::SELECTED,
             (false, true) => theme::TAG_HOVER,
             (false, false) => theme::TAG_BG,
@@ -1138,6 +1131,37 @@ fn tag_chip(ui: &mut Ui, text: &str, count: u32, on: bool) -> egui::Response {
 }
 
 const DIE_SIZE: f32 = 16.0;
+
+/// Play (triangle) or stop (square), dimmed when nothing is selected.
+fn transport_button(ui: &mut Ui, playing: bool, enabled: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0, 18.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let fill = if resp.hovered() && enabled {
+            theme::TAG_HOVER
+        } else {
+            theme::TAG_BG
+        };
+        let color = if enabled { theme::TEXT } else { theme::OFFLINE };
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(3), fill);
+        let c = rect.center();
+        if playing {
+            p.rect_filled(
+                Rect::from_center_size(c, Vec2::splat(7.0)),
+                CornerRadius::ZERO,
+                color,
+            );
+        } else {
+            let pts = vec![
+                c + Vec2::new(-3.0, -4.5),
+                c + Vec2::new(-3.0, 4.5),
+                c + Vec2::new(4.5, 0.0),
+            ];
+            p.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+    }
+    resp
+}
 
 /// A die face, lit while the list is shuffled.
 fn die_button(ui: &mut Ui, on: bool) -> egui::Response {
