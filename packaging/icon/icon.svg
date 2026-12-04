@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- cratedig app icon: a crate of records in a ring on a warm sunburst. -->
+  <!-- cratedig app icon: an open box of boxes in a ring on a warm sunburst. -->
   <defs>
     <radialGradient id="bg" cx="50%" cy="45%" r="70%">
       <stop offset="0" stop-color="#a06c48"/>
@@ -13,7 +13,6 @@
       <stop offset="1" stop-color="#000000" stop-opacity="0.12"/>
     </linearGradient>
     <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
-    <clipPath id="above-crate"><rect x="0" y="0" width="1024" height="520"/></clipPath>
   </defs>
   <g clip-path="url(#tile)">
     <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
@@ -37,33 +36,20 @@
   </g>
   <rect x="101.5" y="101.5" width="821" height="821" rx="184" fill="none" stroke="#2a170d" stroke-opacity="0.5" stroke-width="3"/>
   <circle cx="512" cy="512" r="272" fill="#5a341f" fill-opacity="0.25" stroke="#ffffff" stroke-width="36"/>
-  <g clip-path="url(#above-crate)">
-    <g>
-      <circle cx="430" cy="478" r="96" fill="#ffffff" stroke="#4a2a18" stroke-width="7"/>
-      <circle cx="430" cy="478" r="74" fill="none" stroke="#c9a891" stroke-width="4"/>
-      <circle cx="430" cy="478" r="56" fill="none" stroke="#c9a891" stroke-width="4"/>
-      <circle cx="430" cy="478" r="32" fill="#7a4a2e"/>
-      <circle cx="430" cy="478" r="7" fill="#ffffff"/>
+  <!-- an open box with smaller boxes inside -->
+  <g transform="translate(512 548) scale(0.86) translate(-512 -585)">
+    <polygon points="344,500 512,420 466,346 298,426" fill="#efe2d6" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/>
+    <polygon points="512,420 680,500 726,426 558,346" fill="#e3d2c4" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/>
+    <polygon points="512,420 680,500 512,580 344,500" fill="#4a2a18" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/>
+    <g transform="translate(512 455) scale(1.14) translate(-512 -480)">
+      <polygon points="454,438 512,467.0 512,525.0 454,496" fill="#f3e9e0" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/><polygon points="512,467.0 570,438 570,496 512,525.0" fill="#e3d2c4" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/><polygon points="512,409.0 570,438 512,467.0 454,438" fill="#ffffff" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/>
+      <polygon points="394,472 452,501.0 452,559.0 394,530" fill="#f3e9e0" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/><polygon points="452,501.0 510,472 510,530 452,559.0" fill="#e3d2c4" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/><polygon points="452,443.0 510,472 452,501.0 394,472" fill="#ffffff" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/>
+      <polygon points="514,472 572,501.0 572,559.0 514,530" fill="#f3e9e0" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/><polygon points="572,501.0 630,472 630,530 572,559.0" fill="#e3d2c4" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/><polygon points="572,443.0 630,472 572,501.0 514,472" fill="#ffffff" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/>
+      <polygon points="454,508 512,537.0 512,595.0 454,566" fill="#f3e9e0" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/><polygon points="512,537.0 570,508 570,566 512,595.0" fill="#e3d2c4" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/><polygon points="512,479.0 570,508 512,537.0 454,508" fill="#ffffff" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/>
     </g>
-    <g>
-      <circle cx="594" cy="478" r="96" fill="#ffffff" stroke="#4a2a18" stroke-width="7"/>
-      <circle cx="594" cy="478" r="74" fill="none" stroke="#c9a891" stroke-width="4"/>
-      <circle cx="594" cy="478" r="56" fill="none" stroke="#c9a891" stroke-width="4"/>
-      <circle cx="594" cy="478" r="32" fill="#7a4a2e"/>
-      <circle cx="594" cy="478" r="7" fill="#ffffff"/>
-    </g>
-    <g>
-      <circle cx="512" cy="452" r="96" fill="#ffffff" stroke="#4a2a18" stroke-width="7"/>
-      <circle cx="512" cy="452" r="74" fill="none" stroke="#c9a891" stroke-width="4"/>
-      <circle cx="512" cy="452" r="56" fill="none" stroke="#c9a891" stroke-width="4"/>
-      <circle cx="512" cy="452" r="32" fill="#7a4a2e"/>
-      <circle cx="512" cy="452" r="7" fill="#ffffff"/>
-    </g>
+    <polygon points="344,500 512,580 512,750 344,670" fill="#ffffff" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/>
+    <polygon points="512,580 680,500 680,670 512,750" fill="#eadbce" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/>
+    <polygon points="344,500 512,580 434,606 266,526" fill="#ffffff" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/>
+    <polygon points="512,580 680,500 758,526 590,606" fill="#efe2d6" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/>
   </g>
-  <!-- crate: side, then front with slats and a handle hole -->
-  <polygon points="672,516 712,490 712,638 672,672" fill="#eadbce" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/>
-  <rect x="352" y="516" width="320" height="156" rx="6" fill="#ffffff" stroke="#4a2a18" stroke-width="7"/>
-  <line x1="352" y1="568" x2="672" y2="568" stroke="#4a2a18" stroke-width="6"/>
-  <line x1="352" y1="620" x2="672" y2="620" stroke="#4a2a18" stroke-width="6"/>
-  <rect x="472" y="534" width="80" height="22" rx="11" fill="#4a2a18"/>
 </svg>
