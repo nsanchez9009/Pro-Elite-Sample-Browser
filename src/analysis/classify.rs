@@ -344,6 +344,10 @@ fn compatible(a: Category, b: Category) -> bool {
 /// Per-category audio score: rules blended with the model where it has a say.
 fn audio_scores(f: &Features, model: Option<&Model>) -> [f32; 17] {
     let rules = rule_scores(f);
+    if is_silent(f) {
+        // The model always picks something; silence has nothing to say.
+        return rules;
+    }
     let Some(probs) = model.map(|m| m.probs(f)) else {
         return rules;
     };
@@ -539,6 +543,27 @@ mod tests {
         assert!(p[C::Snare as usize].unwrap() < 0.1);
         assert_eq!(p[C::HiHat as usize], None);
         assert!(p.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn model_says_nothing_about_silence() {
+        let hum = |i: usize| {
+            let mut a = [0.0; FEATURE_COUNT];
+            a[0] = 3.0;
+            a[4] = -40.0 - i as f32 * 0.1;
+            a[5] = -30.0;
+            Features::from_array(a)
+        };
+        let vocals: Vec<Features> = (0..50).map(hum).collect();
+        let kicks = vec![feats(&synth::kick()); 50];
+        let m = Model::fit(
+            vocals
+                .iter()
+                .map(|f| (f, CategorySet::only(C::Vocal)))
+                .chain(kicks.iter().map(|f| (f, CategorySet::only(C::Kick)))),
+        );
+        let silent = feats(&vec![0.0; 3 * synth::RATE as usize]);
+        assert!(audio_scores(&silent, Some(&m)).iter().all(|&v| v == 0.0));
     }
 
     #[test]
