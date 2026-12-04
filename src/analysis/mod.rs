@@ -6,6 +6,7 @@ pub mod classify;
 #[cfg(test)]
 mod eval;
 pub mod features;
+mod keynet;
 pub mod tempo;
 
 use std::collections::HashMap;
