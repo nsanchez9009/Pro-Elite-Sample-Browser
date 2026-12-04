@@ -126,6 +126,7 @@ impl Analyzer {
 
     /// Analyzes `items` (cached results first, then the rest).
     pub fn start(&mut self, roots: Vec<PathBuf>, items: Vec<WorkItem>) {
+        let previous = self.coordinator.take();
         self.stop();
         self.run = Arc::default();
         let job = Job {
@@ -138,6 +139,7 @@ impl Analyzer {
             control: Arc::clone(&self.control),
             run: Arc::clone(&self.run),
             decoded: Arc::clone(&self.decoded),
+            previous,
         };
         let spawned = std::thread::Builder::new()
             .name("cratedig-analyze".into())
@@ -311,6 +313,9 @@ struct Job {
     control: Arc<Control>,
     run: Arc<Run>,
     decoded: Arc<AtomicUsize>,
+    /// The cancelled run before this one: waited for, off the UI thread, so
+    /// its final save lands before this run reads the cache.
+    previous: Option<JoinHandle<()>>,
 }
 
 /// The coordinator's view of every item.
@@ -341,7 +346,10 @@ impl Job {
         self.run.cancel.load(Ordering::Relaxed)
     }
 
-    fn run(self) {
+    fn run(mut self) {
+        if let Some(previous) = self.previous.take() {
+            let _ = previous.join();
+        }
         let n = self.items.len();
         let (mut state, pending) = self.load();
         let mut done = n - pending.len();
@@ -723,6 +731,34 @@ mod tests {
         a.start(vec![dir.clone()], items);
         let ids = tagged(&run(&a));
         assert!(ids.iter().all(|&id| id < 100), "{ids:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restart_reuses_what_the_cancelled_run_saved() {
+        let dir = std::env::temp_dir().join(format!("cratedig-analysis-reuse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let n = 600;
+        let items: Vec<WorkItem> = (0..n)
+            .map(|i| {
+                let file = format!("{i}.wav");
+                write_wav(&dir.join(&file), &synth::hat());
+                item(i as SampleId, &dir, &file)
+            })
+            .collect();
+        let mut a = Analyzer::new(dir.join("analysis.bin"), || {});
+        a.start(vec![dir.clone()], items.clone());
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while a.decoded_count() < n / 2 {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        a.start(vec![dir.clone()], items);
+        run(&a);
+        let workers = std::thread::available_parallelism().map_or(2, |c| c.get());
+        let decoded = a.decoded_count();
+        assert!(decoded <= n + workers, "decoded {decoded} for {n} files");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
