@@ -311,6 +311,26 @@ struct Output {
 }
 
 /// Plays one clip at a time.
+/// The clip from `start` to its end, then the whole clip over and over.
+fn looping_source(clip: &Clip, start: Duration) -> Result<impl Source + use<>, String> {
+    let mut first = clip.source.clone();
+    if !start.is_zero() {
+        first.try_seek(start).map_err(|e| format!("can't seek: {e}"))?;
+    }
+    let whole = clip.source.clone();
+    let rest = std::iter::repeat_with(move || whole.clone());
+    Ok(rodio::source::from_iter(std::iter::once(first).chain(rest)))
+}
+
+/// Where in the clip playback is, given time played since its start.
+fn playhead(played: Duration, duration: Duration, looping: bool) -> Duration {
+    match (looping, duration.as_nanos()) {
+        (false, _) => played,
+        (true, 0) => Duration::ZERO,
+        (true, d) => Duration::from_nanos((played.as_nanos() % d) as u64),
+    }
+}
+
 pub struct Preview {
     output: Option<Output>,
     /// Output device by name; `None` = system default.
@@ -318,6 +338,10 @@ pub struct Preview {
     /// Where in the clip the current player started; the player counts its
     /// position from there.
     start: Duration,
+    /// Length of the clip playing.
+    duration: Duration,
+    /// Repeat previews until stopped.
+    looping: bool,
     last_active: Instant,
 }
 
@@ -326,6 +350,8 @@ impl Default for Preview {
         Self {
             output: None,
             device: None,
+            duration: Duration::ZERO,
+            looping: false,
             start: Duration::ZERO,
             last_active: Instant::now(),
         }
@@ -337,11 +363,7 @@ impl Preview {
     pub fn play(&mut self, clip: &Clip, start: Duration) -> Result<(), String> {
         // Seek the in-memory buffer before handing it over: instant, and
         // unlike seeking the player it never waits on the audio thread.
-        let mut source = clip.source.clone();
         let start = start.min(clip.duration);
-        if !start.is_zero() {
-            source.try_seek(start).map_err(|e| format!("can't seek: {e}"))?;
-        }
         let output = match &mut self.output {
             Some(o) => o,
             None => {
@@ -352,11 +374,25 @@ impl Preview {
         };
         // A fresh player per preview: dropping the old one stops it at once.
         let player = rodio::Player::connect_new(output.sink.mixer());
-        player.append(source);
+        if self.looping {
+            player.append(looping_source(clip, start)?);
+        } else {
+            let mut source = clip.source.clone();
+            if !start.is_zero() {
+                source.try_seek(start).map_err(|e| format!("can't seek: {e}"))?;
+            }
+            player.append(source);
+        }
         output.player = Some(player);
         self.start = start;
+        self.duration = clip.duration;
         self.last_active = Instant::now();
         Ok(())
+    }
+
+    /// Repeat from the next `play` on.
+    pub fn set_looping(&mut self, on: bool) {
+        self.looping = on;
     }
 
     /// Uses `name` for the next preview; the open device, if any, is closed.
@@ -383,7 +419,7 @@ impl Preview {
 
     pub fn position(&self) -> Option<Duration> {
         let player = self.output.as_ref()?.player.as_ref()?;
-        (!player.empty()).then(|| self.start + player.get_pos())
+        (!player.empty()).then(|| playhead(self.start + player.get_pos(), self.duration, self.looping))
     }
 
     /// Closes the audio device once nothing has played for a while.
@@ -504,5 +540,40 @@ mod tests {
         };
         assert_eq!(got.0, last);
         assert!(got.1.is_err());
+    }
+
+    #[test]
+    fn looping_source_repeats_from_the_seek_point() {
+        let one = NonZero::new(1).unwrap();
+        let rate = NonZero::new(1000).unwrap();
+        let clip = Clip::new((0..1000).map(|i| i as f32 / 1000.0).collect(), one, rate);
+        let samples: Vec<f32> = looping_source(&clip, Duration::from_millis(500))
+            .unwrap()
+            .take(1500)
+            .collect();
+        assert!((samples[0] - 0.5).abs() < 0.01, "{}", samples[0]);
+        assert!(samples[600].abs() < 0.2, "wrapped to the start: {}", samples[600]);
+        assert_eq!(samples.len(), 1500);
+    }
+
+    #[test]
+    fn playhead_wraps_when_looping() {
+        let d = Duration::from_secs(2);
+        assert_eq!(
+            playhead(Duration::from_millis(4500), d, true),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            playhead(Duration::from_millis(1500), d, true),
+            Duration::from_millis(1500)
+        );
+        assert_eq!(
+            playhead(Duration::from_millis(4500), d, false),
+            Duration::from_millis(4500)
+        );
+        assert_eq!(
+            playhead(Duration::from_millis(10), Duration::ZERO, true),
+            Duration::ZERO
+        );
     }
 }

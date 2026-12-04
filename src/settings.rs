@@ -11,6 +11,8 @@ pub struct Settings {
     pub output_device: Option<String>,
     /// Listen to samples to tag them; off = names only.
     pub analyze: bool,
+    /// Previews repeat until stopped.
+    pub loop_playback: bool,
 }
 
 impl Default for Settings {
@@ -18,6 +20,7 @@ impl Default for Settings {
         Self {
             output_device: None,
             analyze: true,
+            loop_playback: false,
         }
     }
 }
@@ -35,6 +38,7 @@ pub fn load(path: &Path) -> io::Result<Settings> {
         match line.split_once('=') {
             Some(("output_device", v)) if !v.is_empty() => s.output_device = Some(v.to_owned()),
             Some(("analyze", v)) => s.analyze = v.trim() != "false",
+            Some(("loop", v)) => s.loop_playback = v.trim() == "true",
             _ => {}
         }
     }
@@ -48,6 +52,7 @@ pub fn save(path: &Path, s: &Settings) -> io::Result<()> {
         text.push_str(&format!("output_device={}\n", d.replace(['\n', '\r'], " ")));
     }
     text.push_str(&format!("analyze={}\n", s.analyze));
+    text.push_str(&format!("loop={}\n", s.loop_playback));
     store::write_atomic(path, text.as_bytes())
 }
 
@@ -66,6 +71,7 @@ mod tests {
         let s = Settings {
             output_device: Some("MacBook Pro Speakers".into()),
             analyze: false,
+            loop_playback: true,
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path).unwrap(), s);
@@ -77,6 +83,7 @@ mod tests {
         let s = load(&temp_file("missing")).unwrap();
         assert_eq!(s, Settings::default());
         assert!(s.analyze);
+        assert!(!s.loop_playback);
         assert_eq!(s.output_device, None);
     }
 

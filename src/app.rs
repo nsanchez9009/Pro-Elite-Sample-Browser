@@ -65,6 +65,7 @@ enum Action {
     Shuffle,
     /// Play or stop the selected sample.
     TogglePlay,
+    ToggleLoop,
     /// Play the selected sample from this fraction of its length.
     PlayAt(f32),
     RemovePlace(usize),
@@ -108,6 +109,8 @@ pub struct App {
 
     selected: Option<SampleId>,
     scroll_to_selected: bool,
+    /// Jump the list to its top on the next frame (after a shuffle).
+    scroll_to_top: bool,
     /// List scroll offset and height from the last frame.
     list_view: (f32, f32),
     focus_search: bool,
@@ -165,6 +168,7 @@ impl App {
                 Settings::default()
             });
         let mut preview = Preview::default();
+        preview.set_looping(settings.loop_playback);
         if let Some(name) = &settings.output_device {
             if let Err(msg) = crate::audio::pick_device(&crate::audio::output_devices(), Some(name)) {
                 status = Some(msg);
@@ -221,6 +225,7 @@ impl App {
             visible_dirty: true,
             selected: None,
             scroll_to_selected: false,
+            scroll_to_top: false,
             list_view: (0.0, 0.0),
             focus_search: false,
             loader,
@@ -453,7 +458,20 @@ impl App {
                     .map_or(0, |d| d.as_nanos() as u64);
                 self.sort = SortKey::Shuffle(crate::library::mix(prev ^ now));
                 self.library.sort(&mut self.visible, self.sort, self.ascending);
-                self.scroll_to_selected = true;
+                // A new order is a fresh start: show its top, not the selection.
+                self.scroll_to_top = true;
+            }
+            Action::ToggleLoop => {
+                self.settings.loop_playback = !self.settings.loop_playback;
+                self.preview.set_looping(self.settings.loop_playback);
+                self.save_settings();
+                // Carry on from where it is, in the new mode.
+                if let (Some(pos), Some((id, clip))) = (self.preview.position(), &self.clip)
+                    && self.selected == Some(*id)
+                {
+                    let clip = Arc::clone(clip);
+                    self.play(&clip, pos);
+                }
             }
             Action::PlayAt(t) => {
                 if let Some((id, clip)) = &self.clip
@@ -726,8 +744,13 @@ impl App {
         if changed {
             self.preview.set_device(self.settings.output_device.clone());
         }
-        if (changed || analyze_changed)
-            && let Some(f) = &self.files
+        if changed || analyze_changed {
+            self.save_settings();
+        }
+    }
+
+    fn save_settings(&mut self) {
+        if let Some(f) = &self.files
             && let Err(e) = settings::save(&f.settings, &self.settings)
         {
             self.status = Some(format!("Couldn't save your settings: {e}"));
@@ -889,7 +912,11 @@ impl App {
         let gap = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
-        if self.scroll_to_selected {
+        if self.scroll_to_top {
+            self.scroll_to_top = false;
+            self.scroll_to_selected = false;
+            scroll = scroll.vertical_scroll_offset(0.0);
+        } else if self.scroll_to_selected {
             self.scroll_to_selected = false;
             if let Some(pos) = self
                 .selected
@@ -1103,6 +1130,12 @@ impl App {
                 .clicked()
             {
                 actions.push(Action::TogglePlay);
+            }
+            if loop_button(ui, self.settings.loop_playback)
+                .on_hover_text("Loop the preview")
+                .clicked()
+            {
+                actions.push(Action::ToggleLoop);
             }
             ui.add_space(4.0);
             if let Some(id) = self.selected {
@@ -1383,6 +1416,46 @@ fn transport_button(ui: &mut Ui, playing: bool, enabled: bool) -> egui::Response
             ];
             p.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
         }
+    }
+    resp
+}
+
+/// Two arrows chasing each other round, lit while looping is on.
+fn loop_button(ui: &mut Ui, on: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0, 18.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let (fill, color) = match (on, resp.hovered()) {
+            (true, _) => (theme::SELECTED, theme::SELECTED_TEXT),
+            (false, true) => (theme::TAG_HOVER, theme::TEXT),
+            (false, false) => (theme::TAG_BG, theme::DIM),
+        };
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(3), fill);
+        let c = rect.center();
+        let stroke = Stroke::new(1.4, color);
+        let (w, h) = (5.0, 3.0);
+        // A rounded loop: top line going right, bottom line going left.
+        p.line_segment([c + Vec2::new(-w, -h), c + Vec2::new(w, -h)], stroke);
+        p.line_segment([c + Vec2::new(w, h), c + Vec2::new(-w, h)], stroke);
+        p.line_segment([c + Vec2::new(-w, -h), c + Vec2::new(-w, 0.0)], stroke);
+        p.line_segment([c + Vec2::new(w, h), c + Vec2::new(w, 0.0)], stroke);
+        let tip = |at: Pos2, dir: f32| {
+            vec![
+                at + Vec2::new(-2.0 * dir, -2.2),
+                at + Vec2::new(-2.0 * dir, 2.2),
+                at + Vec2::new(1.6 * dir, 0.0),
+            ]
+        };
+        p.add(egui::Shape::convex_polygon(
+            tip(c + Vec2::new(w, -h), 1.0),
+            color,
+            Stroke::NONE,
+        ));
+        p.add(egui::Shape::convex_polygon(
+            tip(c + Vec2::new(-w, h), -1.0),
+            color,
+            Stroke::NONE,
+        ));
     }
     resp
 }
