@@ -61,6 +61,10 @@ New dependencies must pass `cargo deny check`.
 
 Pushing a `v*` tag builds a universal macOS app and a Windows exe into a draft
 GitHub release (`.github/workflows/release.yml`). `packaging/macos/bundle.sh`
-builds the macOS app locally.
+builds the macOS app locally; `packaging/macos/dev.sh` installs your checkout
+as "cratedig Dev" in `~/Applications` and opens it, for trying changes.
+
+The icon's source is `packaging/icon/icon.svg`; after editing it, run
+`packaging/icon/build.sh` (on a Mac) and commit the icon files it writes.
 
 By contributing you agree your work is licensed under GPL-3.0-or-later.

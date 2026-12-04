@@ -58,6 +58,9 @@ ui → all. A new top-level module needs a line in `ALLOWED`.
 - Accuracy eval: CONTRIBUTING.md (`eval_analyze`, then `eval_library`). Last: drums ~49 %,
   loop/one-shot 99 %, BPM 81 %, key 54 % of given.
 - macOS app: `packaging/macos/bundle.sh VERSION`. Release: push tag `v*` → draft release.
+- Owner tries builds via `packaging/macos/dev.sh` (→ ~/Applications/cratedig Dev.app). Rerun it
+  after finishing a change so the owner's copy is current. Icon: edit packaging/icon/icon.svg,
+  run packaging/icon/build.sh.
 
 ## Backlog (known, deferred)
 - Paused analysis still wakes (10 Hz coordinator, 4 Hz workers, Progress repaint/s).
@@ -66,4 +69,4 @@ ui → all. A new top-level module needs a line in `ALLOWED`.
 - clear_cache/Drop join on UI thread (~1-2 s refit); output_devices() enumerates on UI thread.
 - Existing-but-unopenable output device → no sound instead of default.
 - MFCCs not comparable across sample rates; steady drones named loops get a length-derived BPM.
-- No app/exe icon. Drag-out unsupported on Linux. macOS app ad-hoc signed, not notarized.
+- Drag-out unsupported on Linux. Exe icon (build.rs, winresource) only verified by Windows CI. macOS app ad-hoc signed, not notarized.
