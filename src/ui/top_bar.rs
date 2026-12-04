@@ -7,6 +7,7 @@ impl App {
     pub(super) fn top_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         self.drag_area(ui);
         ui.horizontal(|ui| {
+            self.window_grip(ui);
             if self.slim {
                 self.scope_menu(ui, actions);
             }

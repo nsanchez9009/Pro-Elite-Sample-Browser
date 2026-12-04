@@ -35,6 +35,20 @@ fn resize_cursor(dir: ResizeDirection) -> egui::CursorIcon {
     }
 }
 
+/// A hand cursor over `resp`, and dragging it moves the window.
+fn move_window_with(ui: &Ui, resp: &egui::Response) {
+    if resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    } else if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
+    // On press, not after the pointer has moved: the system takes over the
+    // drag from here, and must get it while the button is still down.
+    if resp.hovered() && ui.input(|i| i.pointer.primary_pressed()) {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+}
+
 /// Shows or hides the title bar and frame.
 pub(super) fn apply_borderless(ctx: &egui::Context, on: bool) {
     ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!on));
@@ -72,9 +86,16 @@ impl App {
         // Reach into the panel's margin too (clipped to the panel).
         let area = ui.max_rect().expand2(Vec2::new(8.0, 6.0));
         let bar = ui.interact(area, ui.scope_id().with("drag window"), Sense::drag());
-        if bar.drag_started() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        move_window_with(ui, &bar);
+    }
+
+    /// The grip at the left of the top bar: a handle that's easy to find.
+    pub(super) fn window_grip(&self, ui: &mut Ui) {
+        if !self.settings.borderless {
+            return;
         }
+        let resp = grip(ui).on_hover_text("Drag to move the window");
+        move_window_with(ui, &resp);
     }
 }
 

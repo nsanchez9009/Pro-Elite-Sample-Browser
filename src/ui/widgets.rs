@@ -263,6 +263,30 @@ pub(super) fn edge_tab(ui: &mut Ui, size: Vec2, right: bool) -> egui::Response {
     resp
 }
 
+/// Six dots: a handle that moves the borderless window.
+pub(super) fn grip(ui: &mut Ui) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(14.0, 20.0), Sense::drag());
+    if ui.is_rect_visible(rect) {
+        let active = resp.hovered() || resp.dragged();
+        let p = ui.painter();
+        if active {
+            p.rect_filled(rect, CornerRadius::same(3), theme::pal().tag_hover);
+        }
+        let color = if active {
+            theme::pal().text
+        } else {
+            theme::pal().dim
+        };
+        let c = rect.center();
+        for dx in [-2.5, 2.5] {
+            for dy in [-5.0, 0.0, 5.0] {
+                p.circle_filled(c + Vec2::new(dx, dy), 1.4, color);
+            }
+        }
+    }
+    resp
+}
+
 /// An × that closes the window, for the borderless window.
 pub(super) fn close_button(ui: &mut Ui) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
