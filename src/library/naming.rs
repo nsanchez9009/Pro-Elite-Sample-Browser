@@ -254,6 +254,38 @@ pub struct Key {
     pub mode: Mode,
 }
 
+impl Key {
+    /// The key with the same notes: A minor <-> C major. A key with no mode
+    /// is its own relative.
+    pub const fn relative(self) -> Self {
+        match self.mode {
+            Mode::Minor => Self {
+                pitch: (self.pitch + 3) % 12,
+                mode: Mode::Major,
+            },
+            Mode::Major => Self {
+                pitch: (self.pitch + 9) % 12,
+                mode: Mode::Minor,
+            },
+            Mode::Unspecified => self,
+        }
+    }
+
+    /// Whether a sample in this key fits a track in `picked`: the same key or
+    /// its relative. A key with no mode only says its tonic, so it fits when
+    /// that pitch is the tonic of either.
+    pub fn fits(self, picked: Self) -> bool {
+        if picked.mode == Mode::Unspecified {
+            return self.pitch == picked.pitch;
+        }
+        let rel = picked.relative();
+        match self.mode {
+            Mode::Unspecified => self.pitch == picked.pitch || self.pitch == rel.pitch,
+            _ => self == picked || self == rel,
+        }
+    }
+}
+
 const PITCH_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
 impl fmt::Display for Key {
@@ -946,6 +978,38 @@ mod tests {
             assert_eq!(Category::from_u8(v).map(Category::to_u8), Some(v));
         }
         assert_eq!(Category::from_u8(17), None);
+    }
+
+    #[test]
+    fn relative_keys() {
+        let k = |pitch, mode| Key { pitch, mode };
+        assert_eq!(k(9, Mode::Minor).relative(), k(0, Mode::Major));
+        assert_eq!(k(0, Mode::Major).relative(), k(9, Mode::Minor));
+        assert_eq!(k(6, Mode::Minor).relative(), k(9, Mode::Major));
+    }
+
+    #[test]
+    fn keys_fit_their_relative() {
+        let k = |pitch, mode| Key { pitch, mode };
+        let a_minor = k(9, Mode::Minor);
+        assert!(k(9, Mode::Minor).fits(a_minor));
+        assert!(k(0, Mode::Major).fits(a_minor));
+        for no in [
+            k(9, Mode::Major),
+            k(4, Mode::Minor),
+            k(2, Mode::Minor),
+            k(0, Mode::Minor),
+        ] {
+            assert!(!no.fits(a_minor), "{no:?}");
+        }
+        // No mode (a name like "Lead_G#", or a one-shot's note): its pitch is
+        // the tonic of the key or of its relative.
+        assert!(k(9, Mode::Unspecified).fits(a_minor));
+        assert!(k(0, Mode::Unspecified).fits(a_minor));
+        assert!(!k(8, Mode::Unspecified).fits(a_minor));
+        // Picking a key with no mode matches that pitch only.
+        let c = k(0, Mode::Unspecified);
+        assert!(k(0, Mode::Major).fits(c) && k(0, Mode::Minor).fits(c) && !k(9, Mode::Minor).fits(c));
     }
 
     #[test]
