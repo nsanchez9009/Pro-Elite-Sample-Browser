@@ -26,6 +26,9 @@ use classify::{AudioResult, Model, combine};
 
 /// How much of each file is listened to.
 const MAX_LISTEN: Duration = Duration::from_secs(30);
+/// Highest sample rate tempo and key detection accept. Real audio stays far
+/// below; a damaged file's absurd rate would otherwise ask for gigabytes.
+const MAX_RATE: u32 = 384_000;
 /// How often results go to the UI.
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
 /// How often progress is saved, so a crash or quit loses little.

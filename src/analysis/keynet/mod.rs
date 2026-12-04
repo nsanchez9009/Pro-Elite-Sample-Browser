@@ -81,7 +81,7 @@ fn layers() -> &'static [Layer] {
 /// The key of a loop and the network's confidence in it (0..1), or `None`
 /// for no audio.
 pub fn key(mono: &[f32], rate: u32) -> Option<(Key, f32)> {
-    if mono.is_empty() || rate == 0 {
+    if mono.is_empty() || rate == 0 || rate > super::MAX_RATE {
         return None;
     }
     let need = MIN_SECONDS * rate as usize;
@@ -245,6 +245,8 @@ mod tests {
     fn too_narrow_or_empty_is_none() {
         assert!(logits(&vec![0.5; cqt::BINS * 9], 9).is_none());
         assert!(key(&[], 44_100).is_none());
+        // A damaged file's absurd rate must not ask for gigabytes.
+        assert!(key(&[0.1; 1000], u32::MAX).is_none());
         // Very short audio is repeated, so it still gets an answer.
         assert!(key(&[0.2; 2_000], 44_100).is_some());
     }

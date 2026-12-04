@@ -79,7 +79,7 @@ fn bands_for(rate: u32) -> Rc<Vec<Band>> {
 /// `log1p` of the constant-Q magnitudes, `BINS` rows of `frames` values
 /// (row-major), or `None` for no audio.
 pub fn log_cqt(mono: &[f32], rate: u32) -> Option<(Vec<f32>, usize)> {
-    if mono.is_empty() || rate < MIN_RATE {
+    if mono.is_empty() || !(MIN_RATE..=crate::analysis::MAX_RATE).contains(&rate) {
         return None;
     }
     let hop = (f64::from(rate) / FRAMES_PER_S).round() as usize;

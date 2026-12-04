@@ -12,6 +12,9 @@ const MIN_TEMPO_S: f32 = 8.0;
 
 /// Tempo in BPM.
 pub fn tempo(mono: &[f32], rate: u32) -> Option<f32> {
+    if rate == 0 || rate > super::MAX_RATE {
+        return None;
+    }
     let cfg = Config::builder().only([Analysis::Tempo]).build().ok()?;
     // bpm-key needs about six seconds; a loop repeats seamlessly, so play it
     // a few times over, as a DAW would.
@@ -79,6 +82,12 @@ mod tests {
         assert_eq!(note_from_f0(261.6), Some(0));
         assert_eq!(note_from_f0(0.0), None);
         assert_eq!(note_from_f0(f32::NAN), None);
+    }
+
+    #[test]
+    fn absurd_rates_have_no_tempo() {
+        assert_eq!(tempo(&[0.1; 1000], u32::MAX), None);
+        assert_eq!(tempo(&[0.1; 1000], 0), None);
     }
 
     #[test]
