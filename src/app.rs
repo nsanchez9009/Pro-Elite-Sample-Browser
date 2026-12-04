@@ -49,12 +49,16 @@ mod theme {
 enum Action {
     Scope(Scope),
     TagFilter(TagFilter),
-    Select { id: SampleId, play: bool },
+    Select {
+        id: SampleId,
+        play: bool,
+    },
     Drag(SampleId),
     Label(SampleId, Option<Label>),
     Reveal(SampleId),
     Sort(SortKey),
-    PlaySelected,
+    /// Play the selected sample from this fraction of its length.
+    PlayAt(f32),
     RemovePlace(usize),
 }
 
@@ -270,7 +274,7 @@ impl App {
             Some((clip_id, clip)) if *clip_id == id => {
                 if play {
                     let clip = Arc::clone(clip);
-                    self.play(&clip);
+                    self.play(&clip, Duration::ZERO);
                 }
             }
             _ => {
@@ -283,8 +287,8 @@ impl App {
         }
     }
 
-    fn play(&mut self, clip: &Clip) {
-        if let Err(e) = self.preview.play(clip) {
+    fn play(&mut self, clip: &Clip, start: Duration) {
+        if let Err(e) = self.preview.play(clip, start) {
             self.status = Some(e);
         }
     }
@@ -347,7 +351,14 @@ impl App {
                 self.library.sort(&mut self.visible, self.sort, self.ascending);
                 self.scroll_to_selected = true;
             }
-            Action::PlaySelected => self.toggle_play(),
+            Action::PlayAt(t) => {
+                if let Some((id, clip)) = &self.clip
+                    && self.selected == Some(*id)
+                {
+                    let clip = Arc::clone(clip);
+                    self.play(&clip, clip.duration.mul_f32(t.clamp(0.0, 1.0)));
+                }
+            }
             Action::RemovePlace(i) => self.remove_place(i),
         }
     }
@@ -387,7 +398,7 @@ impl App {
         match result {
             Ok(clip) => {
                 if play {
-                    self.play(&clip);
+                    self.play(&clip, Duration::ZERO);
                 }
                 self.clip = Some((id, clip));
             }
@@ -892,7 +903,8 @@ impl App {
     }
 
     fn waveform(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+        let (rect, resp) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::same(2), theme::WAVE_BG);
 
@@ -915,6 +927,24 @@ impl App {
             let bar = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + 1.0, bottom));
             painter.rect_filled(bar, CornerRadius::ZERO, theme::WAVE);
         }
+        // Click or drag anywhere to play from there.
+        let at = |x: f32| ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        if let Some(p) = resp.hover_pos()
+            && !resp.dragged()
+        {
+            let x = p.x.round() + 0.5;
+            painter.line_segment(
+                [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+                Stroke::new(1.0, theme::DIM),
+            );
+        }
+        // Holding still mid-drag needn't restart playback every frame.
+        let moved = resp.dragged() && resp.drag_delta().x != 0.0;
+        if (resp.clicked() || resp.drag_started() || moved)
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            actions.push(Action::PlayAt(at(p.x)));
+        }
         if let Some(pos) = self.preview.position() {
             let t = (pos.as_secs_f32() / clip.duration.as_secs_f32().max(f32::EPSILON)).clamp(0.0, 1.0);
             let x = rect.left() + t * rect.width();
@@ -922,9 +952,6 @@ impl App {
                 [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
                 Stroke::new(1.5, theme::PLAYHEAD),
             );
-        }
-        if resp.clicked() {
-            actions.push(Action::PlaySelected);
         }
     }
 }

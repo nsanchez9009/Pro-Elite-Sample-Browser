@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
+use rodio::Source;
 use rodio::buffer::SamplesBuffer;
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymphoniaError;
@@ -208,6 +209,9 @@ struct Output {
 /// Plays one clip at a time.
 pub struct Preview {
     output: Option<Output>,
+    /// Where in the clip the current player started; the player counts its
+    /// position from there.
+    start: Duration,
     last_active: Instant,
 }
 
@@ -215,13 +219,22 @@ impl Default for Preview {
     fn default() -> Self {
         Self {
             output: None,
+            start: Duration::ZERO,
             last_active: Instant::now(),
         }
     }
 }
 
 impl Preview {
-    pub fn play(&mut self, clip: &Clip) -> Result<(), String> {
+    /// Plays `clip` from `start` (clamped to its end).
+    pub fn play(&mut self, clip: &Clip, start: Duration) -> Result<(), String> {
+        // Seek the in-memory buffer before handing it over: instant, and
+        // unlike seeking the player it never waits on the audio thread.
+        let mut source = clip.source.clone();
+        let start = start.min(clip.duration);
+        if !start.is_zero() {
+            source.try_seek(start).map_err(|e| format!("can't seek: {e}"))?;
+        }
         let output = match &mut self.output {
             Some(o) => o,
             None => {
@@ -233,8 +246,9 @@ impl Preview {
         };
         // A fresh player per preview: dropping the old one stops it at once.
         let player = rodio::Player::connect_new(output.sink.mixer());
-        player.append(clip.source.clone());
+        player.append(source);
         output.player = Some(player);
+        self.start = start;
         self.last_active = Instant::now();
         Ok(())
     }
@@ -255,7 +269,7 @@ impl Preview {
 
     pub fn position(&self) -> Option<Duration> {
         let player = self.output.as_ref()?.player.as_ref()?;
-        (!player.empty()).then(|| player.get_pos())
+        (!player.empty()).then(|| self.start + player.get_pos())
     }
 
     /// Closes the audio device once nothing has played for a while.
