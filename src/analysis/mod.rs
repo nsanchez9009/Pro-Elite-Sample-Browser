@@ -18,7 +18,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::library::SampleId;
-use crate::naming::{NameTags, Tags, name_tags};
+use crate::library::naming::{NameTags, Tags, name_tags};
 use crate::store;
 use cache::{Packed, Record};
 use classify::{AudioResult, Model, combine};
@@ -585,7 +585,7 @@ mod tests {
     use super::*;
     use crate::analysis::classify::rule_kind;
     use crate::analysis::features::{Features, synth};
-    use crate::naming::Kind;
+    use crate::library::naming::Kind;
 
     #[test]
     fn a_panicking_decode_is_an_unreadable_file() {

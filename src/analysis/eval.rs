@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use super::cache::{self, Packed};
 use super::classify::{Model, combine, rule_kind, rule_scores};
-use crate::naming::{Category, CategorySet, Kind, NameTags, name_tags};
+use crate::library::naming::{Category, CategorySet, Kind, NameTags, name_tags};
 
 /// Categories the targets cover: drums, 808 and bass.
 const SCORED: [Category; 9] = [
@@ -202,16 +202,17 @@ fn eval_library() {
             // Key: loops with a key in their name.
             if s.name.kind != Kind::OneShot {
                 if let Some(want) = s.name.key {
-                    let relative = |k: crate::naming::Key| match k.mode {
-                        crate::naming::Mode::Major => (k.pitch + 9) % 12,
-                        crate::naming::Mode::Minor => (k.pitch + 3) % 12,
-                        crate::naming::Mode::Unspecified => 99,
+                    let relative = |k: crate::library::naming::Key| match k.mode {
+                        crate::library::naming::Mode::Major => (k.pitch + 9) % 12,
+                        crate::library::naming::Mode::Minor => (k.pitch + 3) % 12,
+                        crate::library::naming::Mode::Unspecified => 99,
                     };
                     key_why[match a.key {
                         None => 0,
                         Some(k)
                             if k.pitch == want.pitch
-                                && (k.mode == want.mode || want.mode == crate::naming::Mode::Unspecified) =>
+                                && (k.mode == want.mode
+                                    || want.mode == crate::library::naming::Mode::Unspecified) =>
                         {
                             1
                         }
@@ -297,7 +298,8 @@ fn eval_analyze() {
 
     let dir = PathBuf::from(std::env::var_os("CRATEDIG_EVAL_DIR").expect("set CRATEDIG_EVAL_DIR"));
     let out = PathBuf::from(std::env::var_os("CRATEDIG_EVAL_CACHE").expect("set CRATEDIG_EVAL_CACHE"));
-    let scan = crate::scan::scan(std::slice::from_ref(&dir), &[], &AtomicBool::new(false)).expect("scan");
+    let scan =
+        crate::library::scan::scan(std::slice::from_ref(&dir), &[], &AtomicBool::new(false)).expect("scan");
     let items: Vec<WorkItem> = (0..)
         .zip(scan.entries)
         .map(|(id, e)| WorkItem {

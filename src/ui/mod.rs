@@ -16,12 +16,12 @@ use eframe::egui::{
 
 use crate::analysis::{AnalysisEvent, Analyzer, WorkItem};
 use crate::audio::{Clip, Loader, Preview};
-use crate::favorites::Favorites;
+use crate::library::naming::{Category, Group, Kind, tags_for};
+use crate::library::scan::{IndexEvent, Indexer};
 use crate::library::{FolderId, Library, SampleId, Scope, SortKey, TagCounts, TagFilter, display_name};
-use crate::naming::{Category, Group, Kind, tags_for};
-use crate::scan::{IndexEvent, Indexer};
-use crate::settings::{self, Settings};
 use crate::store;
+use crate::store::favorites::Favorites;
+use crate::store::settings::{self, Settings};
 
 const ROW_H: f32 = 18.0;
 const SIZE_COL_W: f32 = 72.0;

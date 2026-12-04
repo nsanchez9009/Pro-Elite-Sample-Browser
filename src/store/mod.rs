@@ -1,5 +1,9 @@
 //! Where cratedig keeps its files, and writing them safely.
 
+pub mod binary;
+pub mod favorites;
+pub mod settings;
+
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 

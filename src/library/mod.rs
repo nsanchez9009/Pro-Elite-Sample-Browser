@@ -5,11 +5,14 @@
 //! contiguous range, and name order is precomputed so sorting search results
 //! is a cheap integer sort.
 
+pub mod naming;
+pub mod scan;
+
 use std::cmp::Ordering;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use crate::naming::{self, Category, CategorySet, Group, Kind, Tags};
+use naming::{Category, CategorySet, Group, Kind, Tags};
 
 pub type SampleId = u32;
 pub type FolderId = u32;

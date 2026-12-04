@@ -3,7 +3,7 @@
 
 use bpm_key::{Analysis, Config};
 
-use crate::naming::{Key, Mode};
+use crate::library::naming::{Key, Mode};
 
 /// Keys whose lead over the runner-up is smaller than this are guesses.
 pub const KEY_MIN_MARGIN: f32 = 0.15;

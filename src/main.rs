@@ -7,11 +7,7 @@
 
 mod analysis;
 mod audio;
-mod favorites;
 mod library;
-mod naming;
-mod scan;
-mod settings;
 mod store;
 mod ui;
 
@@ -44,4 +40,63 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| Ok(Box::new(ui::App::new(cc, extra_places)))),
     )
+}
+
+/// Each layer may use only the layers listed for it, so the code stays a
+/// stack: `ui` on top; `analysis`; `library` and `audio`; `store` at the
+/// bottom. A new module gets a line here.
+#[cfg(test)]
+mod layers {
+    const ALLOWED: [(&str, &[&str]); 5] = [
+        ("store", &[]),
+        ("audio", &[]),
+        ("library", &["store"]),
+        ("analysis", &["audio", "library", "store"]),
+        ("ui", &["analysis", "audio", "library", "store"]),
+    ];
+
+    fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn modules_only_use_lower_layers() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        rust_files(&src, &mut files);
+        let mut broken = Vec::new();
+        for file in files {
+            let rel = file
+                .strip_prefix(&src)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let module = rel.split(['/', '.']).next().unwrap();
+            if module == "main" {
+                continue;
+            }
+            let (_, allowed) = ALLOWED
+                .iter()
+                .find(|(m, _)| *m == module)
+                .unwrap_or_else(|| panic!("{rel}: add `{module}` to ALLOWED"));
+            let text = std::fs::read_to_string(&file).unwrap();
+            for (i, _) in text.match_indices("crate::") {
+                let used: String = text[i + 7..]
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if used != module && !allowed.contains(&used.as_str()) {
+                    broken.push(format!("{rel} uses crate::{used}"));
+                }
+            }
+        }
+        assert!(broken.is_empty(), "layer rule broken:\n{}", broken.join("\n"));
+    }
 }

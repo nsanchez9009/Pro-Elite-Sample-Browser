@@ -3,7 +3,7 @@
 //! samples, and the merge with what the names say.
 
 use crate::analysis::features::{FEATURE_COUNT, Features};
-use crate::naming::{Category, CategorySet, Key, Kind, Mode, NameTags, Tags, names_only};
+use crate::library::naming::{Category, CategorySet, Key, Kind, Mode, NameTags, Tags, names_only};
 
 /// What listening to one sample found.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -453,7 +453,7 @@ fn merge(name: &NameTags, audio: &AudioResult, scores: &[f32; 17], (rkind, rconf
 mod tests {
     use super::*;
     use crate::analysis::features::{extract, synth};
-    use crate::naming::{Category as C, Kind, Mode, name_tags, names_only};
+    use crate::library::naming::{Category as C, Kind, Mode, name_tags, names_only};
 
     fn feats(x: &[f32]) -> Features {
         extract(x, synth::RATE)

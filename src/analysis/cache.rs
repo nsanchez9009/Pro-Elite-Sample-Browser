@@ -14,8 +14,8 @@ use std::path::PathBuf;
 
 use crate::analysis::classify::AudioResult;
 use crate::analysis::features::{FEATURE_COUNT, Features};
-use crate::naming::{Key, Mode};
-use crate::scan::{Reader, invalid, put_str, put_u32};
+use crate::library::naming::{Key, Mode};
+use crate::store::binary::{Reader, invalid, put_str, put_u32};
 
 /// Bump whenever `extract`, tempo or key detection changes what they output:
 /// an old cache is then dropped and everything is analyzed again.
@@ -258,7 +258,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<(Vec<PathBuf>, Vec<Record>)> {
 mod tests {
     use super::*;
     use crate::analysis::features::{extract, synth};
-    use crate::naming::Mode;
+    use crate::library::naming::Mode;
 
     fn record(i: u64) -> Record {
         Record {
