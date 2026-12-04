@@ -124,6 +124,8 @@ pub enum SortKey {
     #[default]
     Name,
     Size,
+    /// A random order that stays the same for the same seed.
+    Shuffle(u64),
 }
 
 #[derive(Debug, Default)]
@@ -338,6 +340,10 @@ impl Library {
             SortKey::Size => {
                 ids.sort_unstable_by_key(|&id| (self.samples[id as usize].size, self.name_rank[id as usize]))
             }
+            SortKey::Shuffle(seed) => {
+                ids.sort_unstable_by_key(|&id| (mix(u64::from(id) ^ seed), self.name_rank[id as usize]));
+                return;
+            }
         }
         if !ascending {
             ids.reverse();
@@ -512,6 +518,14 @@ const fn kind_index(k: Kind) -> usize {
     k as usize
 }
 
+/// The splitmix64 finalizer: turns nearby numbers into unrelated ones.
+pub const fn mix(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
 fn arena_offset(s: &str) -> u32 {
     to_u32(s.len())
 }
@@ -675,6 +689,22 @@ mod tests {
         assert_eq!(counts.category(Category::Snare), 1);
         assert_eq!(counts.category(Category::Clap), 1);
         assert_eq!(lib.group_count(Group::Drums), 2);
+    }
+
+    #[test]
+    fn shuffle_is_stable_and_seeded() {
+        let lib = sample_lib();
+        let all: Vec<SampleId> = (0..to_u32(lib.len())).collect();
+        let shuffled = |seed| {
+            let mut ids = all.clone();
+            lib.sort(&mut ids, SortKey::Shuffle(seed), true);
+            ids
+        };
+        assert_eq!(shuffled(1), shuffled(1));
+        assert_ne!(shuffled(1), shuffled(2));
+        let mut sorted = shuffled(1);
+        sorted.sort_unstable();
+        assert_eq!(sorted, all);
     }
 
     #[test]

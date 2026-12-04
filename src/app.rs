@@ -57,6 +57,8 @@ enum Action {
     Label(SampleId, Option<Label>),
     Reveal(SampleId),
     Sort(SortKey),
+    /// A new random order.
+    Shuffle,
     /// Play the selected sample from this fraction of its length.
     PlayAt(f32),
     RemovePlace(usize),
@@ -348,6 +350,18 @@ impl App {
                     self.sort = key;
                     self.ascending = true;
                 }
+                self.library.sort(&mut self.visible, self.sort, self.ascending);
+                self.scroll_to_selected = true;
+            }
+            Action::Shuffle => {
+                let prev = match self.sort {
+                    SortKey::Shuffle(seed) => seed,
+                    _ => 0,
+                };
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos() as u64);
+                self.sort = SortKey::Shuffle(crate::library::mix(prev ^ now));
                 self.library.sort(&mut self.visible, self.sort, self.ascending);
                 self.scroll_to_selected = true;
             }
@@ -698,47 +712,62 @@ impl App {
     /// Clickable tag chips: click one to see only that, Cmd-click (Ctrl on
     /// other systems) to pick several, click again to undo.
     fn tag_bar(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let filter = self.tag_filter;
-        let counts = &self.tag_counts;
-        let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+        let shuffled = matches!(self.sort, SortKey::Shuffle(_));
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(6, 5))
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                    for kind in [Kind::OneShot, Kind::Loop] {
-                        let on = filter.kind == Some(kind);
-                        let text = kind.label().unwrap_or_default();
-                        if tag_chip(ui, text, counts.kind(kind), on).clicked() {
-                            let mut next = filter;
-                            next.kind = if on { None } else { Some(kind) };
-                            actions.push(Action::TagFilter(next));
-                        }
-                    }
-                    ui.add_space(6.0);
-                    for c in Category::ALL {
-                        let (on, n) = (filter.has(c), counts.category(c));
-                        // Hide tags this listing doesn't have, unless chosen,
-                        // so a chosen chip can always be clicked off.
-                        if n == 0 && !on {
-                            continue;
-                        }
-                        let resp = tag_chip(ui, c.label(), n, on).on_hover_text(MULTI_HINT);
+                // The dice sit at the right; the chips wrap in what's left.
+                let chips_w = (ui.available_width() - DIE_SIZE - 8.0).max(0.0);
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui(Vec2::new(chips_w, 0.0), |ui| self.tag_chips(ui, actions));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        let resp = die_button(ui, shuffled).on_hover_text("Shuffle the list");
                         if resp.clicked() {
-                            let mut next = filter;
-                            if add {
-                                next.toggle(c);
-                            } else {
-                                next.only(c);
-                            }
-                            actions.push(Action::TagFilter(next));
+                            actions.push(Action::Shuffle);
                         }
-                    }
-                    if !filter.is_empty() && tag_chip(ui, "Clear", 0, false).clicked() {
-                        actions.push(Action::TagFilter(TagFilter::default()));
-                    }
+                    });
                 });
             });
+    }
+
+    fn tag_chips(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let filter = self.tag_filter;
+        let counts = &self.tag_counts;
+        let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+            for kind in [Kind::OneShot, Kind::Loop] {
+                let on = filter.kind == Some(kind);
+                let text = kind.label().unwrap_or_default();
+                if tag_chip(ui, text, counts.kind(kind), on).clicked() {
+                    let mut next = filter;
+                    next.kind = if on { None } else { Some(kind) };
+                    actions.push(Action::TagFilter(next));
+                }
+            }
+            ui.add_space(6.0);
+            for c in Category::ALL {
+                let (on, n) = (filter.has(c), counts.category(c));
+                // Hide tags this listing doesn't have, unless chosen,
+                // so a chosen chip can always be clicked off.
+                if n == 0 && !on {
+                    continue;
+                }
+                let resp = tag_chip(ui, c.label(), n, on).on_hover_text(MULTI_HINT);
+                if resp.clicked() {
+                    let mut next = filter;
+                    if add {
+                        next.toggle(c);
+                    } else {
+                        next.only(c);
+                    }
+                    actions.push(Action::TagFilter(next));
+                }
+            }
+            if !filter.is_empty() && tag_chip(ui, "Clear", 0, false).clicked() {
+                actions.push(Action::TagFilter(TagFilter::default()));
+            }
+        });
     }
 
     fn list_header(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -1104,6 +1133,28 @@ fn tag_chip(ui: &mut Ui, text: &str, count: u32, on: bool) -> egui::Response {
         };
         ui.painter().rect_filled(rect, CornerRadius::same(3), fill);
         ui.painter().galley(rect.min + pad, galley, fg);
+    }
+    resp
+}
+
+const DIE_SIZE: f32 = 16.0;
+
+/// A die face, lit while the list is shuffled.
+fn die_button(ui: &mut Ui, on: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(DIE_SIZE), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let (fill, pip) = match (on, resp.hovered()) {
+            (true, _) => (theme::SELECTED, theme::SELECTED_TEXT),
+            (false, true) => (theme::TAG_HOVER, theme::TEXT),
+            (false, false) => (theme::TAG_BG, theme::TEXT),
+        };
+        let p = ui.painter();
+        p.rect_filled(rect.shrink(1.0), CornerRadius::same(3), fill);
+        let c = rect.center();
+        let d = DIE_SIZE * 0.24;
+        for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (0.0, 0.0), (-1.0, 1.0), (1.0, 1.0)] {
+            p.circle_filled(c + Vec2::new(dx * d, dy * d), 1.4, pip);
+        }
     }
     resp
 }
