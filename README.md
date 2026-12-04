@@ -48,6 +48,15 @@ at the top; Pause stops it). Your files are never modified.
 | Cmd+F / Ctrl+F | Search |
 | Esc | Clear the search |
 
+### Keep it beside your DAW
+
+Click the **pin** (next to the gear) to keep cratedig on top of other windows,
+then make it narrow and park it at the side of the screen. Below about 600 px
+wide it switches to a slim layout: the sidebar becomes a button at the top left
+(click it to pick a category or folder), and the Size column is hidden.
+cratedig remembers its size and place. On macOS it can't float over an app
+that is in full-screen mode; use a normal (maximized) window for your DAW.
+
 **Settings** (gear icon) picks the audio output device and turns audio analysis
 on or off.
 
@@ -69,8 +78,9 @@ replace what a name says. Loop vs one-shot from audio alone is about 99% right.
 | Windows | `%APPDATA%\cratedig\` |
 | Linux | `~/.local/share/cratedig/` |
 
-`places.txt`, `favorites.txt` and `settings.txt` are plain text. `index.bin`
-and `analysis.bin` are caches and safe to delete.
+`places.txt`, `favorites.txt` and `settings.txt` are plain text. `window.ron`
+holds the window's size and place. `index.bin` and `analysis.bin` are caches;
+all three are safe to delete.
 
 ## Build from source
 

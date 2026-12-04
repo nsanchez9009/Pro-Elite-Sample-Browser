@@ -130,12 +130,15 @@ impl App {
 
     pub(super) fn list_header(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H + 2.0), Sense::hover());
-        let name_rect = Rect::from_min_max(rect.min, Pos2::new(rect.max.x - SIZE_COL_W, rect.max.y));
-        let size_rect = Rect::from_min_max(Pos2::new(rect.max.x - SIZE_COL_W, rect.min.y), rect.max);
-        for (r, key, text, align) in [
+        let size_w = self.size_col_w();
+        let name_rect = Rect::from_min_max(rect.min, Pos2::new(rect.max.x - size_w, rect.max.y));
+        let size_rect = Rect::from_min_max(Pos2::new(rect.max.x - size_w, rect.min.y), rect.max);
+        let columns = [
             (name_rect, SortKey::Name, "Name", Align2::LEFT_CENTER),
             (size_rect, SortKey::Size, "Size", Align2::RIGHT_CENTER),
-        ] {
+        ];
+        let shown = if self.slim { 1 } else { 2 };
+        for (r, key, text, align) in columns.into_iter().take(shown) {
             let resp = ui.interact(r, Id::unique(("sort", text)), Sense::click());
             let color = if resp.hovered() { theme::TEXT } else { theme::DIM };
             let left = align == Align2::LEFT_CENTER;
@@ -162,6 +165,11 @@ impl App {
         }
         ui.painter()
             .hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, theme::HOVER));
+    }
+
+    /// The Size column is left out of the slim layout.
+    fn size_col_w(&self) -> f32 {
+        if self.slim { 0.0 } else { SIZE_COL_W }
     }
 
     pub(super) fn file_row(&self, ui: &mut Ui, id: SampleId, actions: &mut Vec<Action>) {
@@ -209,7 +217,7 @@ impl App {
 
         let name_clip = Rect::from_min_max(
             Pos2::new(x, rect.top()),
-            Pos2::new(rect.right() - SIZE_COL_W - 4.0, rect.bottom()),
+            Pos2::new(rect.right() - self.size_col_w() - 4.0, rect.bottom()),
         );
         painter.with_clip_rect(name_clip).text(
             Pos2::new(x, rect.center().y),
@@ -218,17 +226,19 @@ impl App {
             font.clone(),
             text_color,
         );
-        painter.text(
-            Pos2::new(rect.right() - 8.0, rect.center().y),
-            Align2::RIGHT_CENTER,
-            fmt_size(self.library.size(id)),
-            font,
-            if selected {
-                theme::SELECTED_TEXT
-            } else {
-                theme::DIM
-            },
-        );
+        if !self.slim {
+            painter.text(
+                Pos2::new(rect.right() - 8.0, rect.center().y),
+                Align2::RIGHT_CENTER,
+                fmt_size(self.library.size(id)),
+                font,
+                if selected {
+                    theme::SELECTED_TEXT
+                } else {
+                    theme::DIM
+                },
+            );
+        }
 
         if heart.clicked() {
             actions.push(Action::ToggleFavorite(id));

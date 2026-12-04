@@ -195,6 +195,33 @@ pub(super) fn loop_button(ui: &mut Ui, on: bool) -> egui::Response {
     resp
 }
 
+/// The slim layout's "what am I browsing" button, with a drop-down arrow.
+pub(super) fn scope_button(ui: &mut Ui, text: &str) -> egui::Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), FontId::proportional(12.0), theme::TEXT);
+    let size = Vec2::new(galley.size().x + 24.0, 20.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let fill = if resp.hovered() {
+            theme::TAG_HOVER
+        } else {
+            theme::TAG_BG
+        };
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(3), fill);
+        let text_pos = rect.left_center() + Vec2::new(8.0, -galley.size().y / 2.0);
+        p.galley(text_pos, galley, theme::TEXT);
+        sort_arrow(
+            p,
+            Pos2::new(rect.right() - 9.0, rect.center().y),
+            false,
+            theme::DIM,
+        );
+    }
+    resp
+}
+
 /// A pushpin; lit while the window is kept on top.
 pub(super) fn pin_button(ui: &mut Ui, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0, 18.0), Sense::click());

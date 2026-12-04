@@ -1,21 +1,30 @@
-//! Search, analysis progress, the pin and gear, and the Settings window.
+//! Search, analysis progress, the pin and gear, and the Settings window. In
+//! the slim layout also the scope drop-down, and progress as a percentage.
 
 use super::*;
 
 impl App {
     pub(super) fn top_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
+            if self.slim {
+                self.scope_menu(ui, actions);
+            }
             let count = if self.loaded {
                 let n = self.visible.len();
                 format!("{} {}", fmt_count(n), if n == 1 { "sample" } else { "samples" })
             } else {
                 "Loading…".to_owned()
             };
-            let right_w = if self.analysis.is_some() { 360.0 } else { 140.0 };
+            let right_w = match (self.slim, self.analysis.is_some()) {
+                (true, true) => 120.0,
+                (true, false) => 70.0,
+                (false, true) => 360.0,
+                (false, false) => 140.0,
+            };
             let edit = TextEdit::singleline(&mut self.search)
                 .id(search_id())
                 .hint_text(SEARCH_HINT)
-                .desired_width((ui.available_width() - right_w).max(80.0));
+                .desired_width((ui.available_width() - right_w).max(60.0));
             let resp = ui.add(edit);
             if self.focus_search {
                 self.focus_search = false;
@@ -48,7 +57,11 @@ impl App {
                     actions.push(Action::TogglePin);
                 }
                 ui.add_space(4.0);
-                if let Some((done, total)) = self.analysis {
+                if let Some((done, total)) = self.analysis
+                    && self.slim
+                {
+                    self.compact_progress(ui, done, total);
+                } else if let Some((done, total)) = self.analysis {
                     let label = if self.analysis_paused { "Resume" } else { "Pause" };
                     if ui.small_button(label).clicked() {
                         self.analysis_paused = !self.analysis_paused;
@@ -64,13 +77,59 @@ impl App {
                     }
                     ui.add_space(8.0);
                 }
-                ui.label(egui::RichText::new(count).color(theme::DIM));
+                if !self.slim {
+                    ui.label(egui::RichText::new(count).color(theme::DIM));
+                }
                 if self.scanning && self.loaded {
                     ui.add(egui::Spinner::new().size(10.0))
                         .on_hover_text("Checking your folders for changes");
                 }
             });
         });
+    }
+
+    /// The sidebar's lists in a drop-down; picking a view closes it.
+    fn scope_menu(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        // Leave the search box room at the narrowest sizes.
+        let max_chars = if ui.available_width() < 360.0 { 10 } else { 16 };
+        let label = shorten(&sidebar::scope_label(&self.library, self.scope), max_chars);
+        let resp = scope_button(ui, &label).on_hover_text("Choose what to browse");
+        let max_h = (ui.ctx().content_rect().height() * 0.7).max(120.0);
+        egui::Popup::menu(&resp)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .width(220.0)
+            .show(|ui| {
+                let before = actions.len();
+                egui::ScrollArea::vertical()
+                    .max_height(max_h)
+                    .show(ui, |ui| self.nav(ui, actions));
+                if actions[before..].iter().any(|a| matches!(a, Action::Scope(_))) {
+                    ui.close();
+                }
+            });
+    }
+
+    /// "42%"; click to pause or resume.
+    fn compact_progress(&mut self, ui: &mut Ui, done: usize, total: usize) {
+        let pct = done * 100 / total.max(1);
+        let paused = self.analysis_paused;
+        let color = if paused { theme::OFFLINE } else { theme::DIM };
+        let tip = format!(
+            "{} {} / {}. Click to {}.",
+            if paused { "Paused at" } else { "Analyzing" },
+            fmt_count(done),
+            fmt_count(total),
+            if paused { "resume" } else { "pause" },
+        );
+        let label =
+            egui::Label::new(egui::RichText::new(format!("{pct}%")).color(color)).sense(Sense::click());
+        if ui.add(label).on_hover_text(tip).clicked() {
+            self.analysis_paused = !paused;
+            self.analyzer.set_paused(self.analysis_paused);
+        }
+        if !paused {
+            ui.add(egui::Spinner::new().size(10.0));
+        }
     }
 
     pub(super) fn settings_window(&mut self, ctx: &egui::Context) {
@@ -91,7 +150,7 @@ impl App {
                         ui.label("Output");
                         let current = self.settings.output_device.clone();
                         egui::ComboBox::from_id_salt("output")
-                            .width(220.0)
+                            .width(if self.slim { 140.0 } else { 220.0 })
                             .selected_text(current.as_deref().unwrap_or("System default"))
                             .show_ui(ui, |ui| {
                                 let choices =
@@ -142,5 +201,16 @@ impl App {
         if changed || analyze_changed {
             self.save_settings();
         }
+    }
+}
+
+/// At most `max` characters, with "…" when cut.
+pub(super) fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_owned()
+    } else {
+        let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
     }
 }

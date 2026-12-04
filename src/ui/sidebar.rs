@@ -1,59 +1,79 @@
-//! Library categories, favorites and Places with their folder trees.
+//! Library categories, favorites and Places with their folder trees. In the
+//! slim layout the same list opens from a button in the top bar.
 
 use super::*;
 
+const KINDS: [(Kind, &str); 2] = [(Kind::Loop, "Loops"), (Kind::OneShot, "One Shots")];
+
+/// What the sidebar row for `scope` says, for the slim layout's button.
+pub(super) fn scope_label(lib: &Library, scope: Scope) -> String {
+    match scope {
+        Scope::All => "All".to_owned(),
+        Scope::Group(g) => g.label().to_owned(),
+        Scope::Kind(k) => KINDS
+            .iter()
+            .find(|(kind, _)| *kind == k)
+            .map_or("All", |(_, text)| text)
+            .to_owned(),
+        Scope::Folder(f) => lib.folder(f).name.clone(),
+    }
+}
+
 impl App {
     pub(super) fn sidebar(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let lib = &self.library;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
+            .show(ui, |ui| self.nav(ui, actions));
+    }
 
-                section(ui, "Library");
-                let all = NavRow::plain("All", Some(lib.len()), self.scope == Scope::All);
-                if all.show(ui).clicked() {
-                    actions.push(Action::Scope(Scope::All));
-                }
-                for group in Group::ALL {
-                    let row = NavRow::plain(
-                        group.label(),
-                        Some(lib.group_count(group) as usize),
-                        self.scope == Scope::Group(group),
-                    );
-                    if row.show(ui).clicked() {
-                        actions.push(Action::Scope(Scope::Group(group)));
-                    }
-                }
-                for (kind, text) in [(Kind::Loop, "Loops"), (Kind::OneShot, "One Shots")] {
-                    let row = NavRow::plain(
-                        text,
-                        Some(lib.kind_count(kind) as usize),
-                        self.scope == Scope::Kind(kind),
-                    );
-                    if row.show(ui).clicked() {
-                        actions.push(Action::Scope(Scope::Kind(kind)));
-                    }
-                }
+    /// The Library and Places lists.
+    pub(super) fn nav(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let lib = &self.library;
+        ui.spacing_mut().item_spacing.y = 0.0;
 
-                section(ui, "Places");
-                for (i, root) in self.places.iter().enumerate() {
-                    // The library may still be the previous one while a new place
-                    // is being indexed.
-                    if i < lib.roots().len() && lib.roots()[i] == *root {
-                        let id = Id::unique(("place", root));
-                        self.folder_tree(ui, lib.root_folder(i), id, Some((i, lib.is_online(i))), actions);
-                    } else {
-                        NavRow::plain(&display_name(root), None, false).dim().show(ui);
-                    }
-                }
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new("Drop a folder here to add it")
-                        .color(theme::SECTION)
-                        .small(),
-                );
-            });
+        section(ui, "Library");
+        let all = NavRow::plain("All", Some(lib.len()), self.scope == Scope::All);
+        if all.show(ui).clicked() {
+            actions.push(Action::Scope(Scope::All));
+        }
+        for group in Group::ALL {
+            let row = NavRow::plain(
+                group.label(),
+                Some(lib.group_count(group) as usize),
+                self.scope == Scope::Group(group),
+            );
+            if row.show(ui).clicked() {
+                actions.push(Action::Scope(Scope::Group(group)));
+            }
+        }
+        for (kind, text) in KINDS {
+            let row = NavRow::plain(
+                text,
+                Some(lib.kind_count(kind) as usize),
+                self.scope == Scope::Kind(kind),
+            );
+            if row.show(ui).clicked() {
+                actions.push(Action::Scope(Scope::Kind(kind)));
+            }
+        }
+
+        section(ui, "Places");
+        for (i, root) in self.places.iter().enumerate() {
+            // The library may still be the previous one while a new place
+            // is being indexed.
+            if i < lib.roots().len() && lib.roots()[i] == *root {
+                let id = Id::unique(("place", root));
+                self.folder_tree(ui, lib.root_folder(i), id, Some((i, lib.is_online(i))), actions);
+            } else {
+                NavRow::plain(&display_name(root), None, false).dim().show(ui);
+            }
+        }
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new("Drop a folder here to add it")
+                .color(theme::SECTION)
+                .small(),
+        );
     }
 
     /// One folder and, when expanded, its subfolders. `place` is set for the

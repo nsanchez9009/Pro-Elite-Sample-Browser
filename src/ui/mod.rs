@@ -28,6 +28,8 @@ const SIZE_COL_W: f32 = 72.0;
 const PLAYHEAD_FPS: f32 = 30.0;
 /// Visible rows sent to the front of the analysis queue when the view changes.
 const PRIORITIZE_VISIBLE: usize = 500;
+/// Narrower windows get the slim layout: no sidebar, no Size column.
+const SLIM_BELOW: f32 = 600.0;
 
 mod bottom_bar;
 mod drag_out;
@@ -125,6 +127,8 @@ pub struct App {
 
     settings: Settings,
     settings_open: bool,
+    /// Narrow window: the slim layout this frame.
+    slim: bool,
     /// Output devices, listed when the Settings window opens.
     devices: Vec<String>,
 }
@@ -241,6 +245,7 @@ impl App {
             status,
             settings,
             settings_open: false,
+            slim: false,
             devices: Vec::new(),
         };
         if added {
@@ -647,6 +652,7 @@ impl eframe::App for App {
         self.handle_keys(&ctx);
         self.refresh_visible();
 
+        self.slim = is_slim(ui.available_width());
         let mut actions = Vec::new();
         let panel_frame = egui::Frame::new()
             .fill(theme::PANEL_BG)
@@ -658,12 +664,14 @@ impl eframe::App for App {
         egui::Panel::bottom("bottom")
             .frame(panel_frame.inner_margin(egui::Margin::symmetric(8, 2)))
             .show(ui, |ui| self.bottom_bar(ui, &mut actions));
-        egui::Panel::left("sidebar")
-            .frame(panel_frame)
-            .resizable(true)
-            .default_size(190.0)
-            .size_range(130.0..=400.0)
-            .show(ui, |ui| self.sidebar(ui, &mut actions));
+        if !self.slim {
+            egui::Panel::left("sidebar")
+                .frame(panel_frame)
+                .resizable(true)
+                .default_size(190.0)
+                .size_range(130.0..=400.0)
+                .show(ui, |ui| self.sidebar(ui, &mut actions));
+        }
         egui::CentralPanel::no_frame().show(ui, |ui| {
             ui.painter()
                 .rect_filled(ui.max_rect(), CornerRadius::ZERO, theme::LIST_BG);
@@ -683,6 +691,10 @@ impl eframe::App for App {
         }
         self.schedule_repaint(&ctx);
     }
+}
+
+fn is_slim(width: f32) -> bool {
+    width < SLIM_BELOW
 }
 
 /// How the window sits among other apps' windows.
@@ -706,5 +718,41 @@ mod tests {
     fn window_level_follows_pin() {
         assert_eq!(window_level(true), egui::WindowLevel::AlwaysOnTop);
         assert_eq!(window_level(false), egui::WindowLevel::Normal);
+    }
+
+    #[test]
+    fn shorten_cuts_long_names() {
+        assert_eq!(top_bar::shorten("Kicks", 16), "Kicks");
+        assert_eq!(top_bar::shorten("Very Long Folder Name", 8), "Very Lo…");
+        assert_eq!(top_bar::shorten("ÄÖÜäöüßé", 4), "ÄÖÜ…");
+    }
+
+    #[test]
+    fn slim_below_600() {
+        assert!(is_slim(260.0));
+        assert!(is_slim(599.0));
+        assert!(!is_slim(600.0));
+        assert!(!is_slim(960.0));
+    }
+
+    #[test]
+    fn scope_label_names_the_view() {
+        use crate::library::Entry;
+        let entry = |rel: &str| Entry {
+            root: 0,
+            rel_path: rel.into(),
+            size: 1,
+            mtime: 0,
+        };
+        let lib = Library::build(vec!["/r".into()], vec![true], vec![entry("Kicks/a.wav")]);
+        assert_eq!(sidebar::scope_label(&lib, Scope::All), "All");
+        assert_eq!(sidebar::scope_label(&lib, Scope::Group(Group::Drums)), "Drums");
+        assert_eq!(sidebar::scope_label(&lib, Scope::Kind(Kind::Loop)), "Loops");
+        assert_eq!(
+            sidebar::scope_label(&lib, Scope::Kind(Kind::OneShot)),
+            "One Shots"
+        );
+        let kicks = lib.folder(lib.root_folder(0)).children[0];
+        assert_eq!(sidebar::scope_label(&lib, Scope::Folder(kicks)), "Kicks");
     }
 }

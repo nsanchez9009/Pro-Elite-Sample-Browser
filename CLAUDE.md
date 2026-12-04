@@ -14,7 +14,8 @@ Owner is new-ish to the stack: explain decisions in plain chat, keep internal no
 ## Layers (enforced by `layers::modules_only_use_lower_layers` in main.rs)
 ```
 ui/        window. mod.rs = App state, Action enum (collected while drawing, applied after),
-           background polling; top_bar/sidebar/list/bottom_bar = `impl App` per screen part;
+           background polling, `slim` layout (< 600 px: sidebar → top-bar drop-down, no Size);
+           top_bar/sidebar/list/bottom_bar = `impl App` per screen part;
            widgets, theme, platform (OS wording, reveal), format, drag_out
 analysis/  listening: features (STFT/YIN/onsets/MFCC), tempo (bpm-key), classify (rules +
            softmax model, `combine` merges with names), cache (analysis.bin), mod (Analyzer
@@ -39,6 +40,7 @@ ui → all. A new top-level module needs a line in `ALLOWED`.
 
 ## Security checklist (every change)
 - Untrusted inputs: audio files, index.bin, analysis.bin, places/favorites/settings text,
+  window.ron (eframe reads it; bad file → defaults),
   dropped paths, CLI args. Malformed → Err/skip, never panic, never huge allocation
   (use `store::binary::Reader`: counts are bounded by remaining bytes). Add a damaged-input test.
 - Decoding runs under `guarded` (catch_unwind); release must stay `panic = "unwind"` (const assert).

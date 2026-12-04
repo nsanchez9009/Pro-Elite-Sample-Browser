@@ -5,8 +5,8 @@ use super::*;
 impl App {
     pub(super) fn bottom_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
             let playing = self.preview.is_playing();
             let hint = if playing { "Stop (Space)" } else { "Play (Space)" };
             if transport_button(ui, playing, self.selected.is_some())
@@ -22,15 +22,27 @@ impl App {
                 actions.push(Action::ToggleLoop);
             }
             ui.add_space(4.0);
-            if let Some(id) = self.selected {
-                for tag in tag_texts(&self.library, id) {
-                    tag_chip(ui, &tag, 0, false, Sense::hover());
-                }
-            }
+            // Chips wrap onto more lines in a narrow window; a message gets
+            // part of the row.
+            let status_w = if self.status.is_some() {
+                ui.available_width() * 0.45
+            } else {
+                0.0
+            };
+            let chips_w = (ui.available_width() - status_w).max(0.0);
+            ui.allocate_ui(Vec2::new(chips_w, 0.0), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(id) = self.selected {
+                        for tag in tag_texts(&self.library, id) {
+                            tag_chip(ui, &tag, 0, false, Sense::hover());
+                        }
+                    }
+                });
+            });
             // Messages live down here so they never shift the list around.
             if let Some(msg) = &self.status {
                 let mut dismiss = false;
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     dismiss = ui.small_button("×").on_hover_text("Dismiss").clicked();
                     let text = egui::RichText::new(msg).color(theme::PLAYHEAD).small();
                     ui.add(egui::Label::new(text).truncate()).on_hover_text(msg);
@@ -46,8 +58,9 @@ impl App {
     }
 
     pub(super) fn waveform(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let wave_h = if self.slim { 26.0 } else { 34.0 };
         let (rect, resp) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click_and_drag());
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), wave_h), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::same(2), theme::WAVE_BG);
 
