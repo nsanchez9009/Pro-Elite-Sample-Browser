@@ -490,7 +490,7 @@ pub fn name_tags(rel_path: &str) -> NameTags {
         // Keys are only trusted close to the file; pack names like "A Major Vibe"
         // would otherwise tag a whole pack.
         if key.is_none() && depth <= 1 {
-            key = find_key(&segments);
+            key = find_key(&segments, depth == 0);
         }
     }
 
@@ -633,20 +633,55 @@ fn parse_number(s: &str) -> Option<u16> {
     s.parse().ok()
 }
 
-fn find_key(segments: &[&str]) -> Option<Key> {
+/// The key a name gives. In the file name itself (`is_file`), two or more
+/// note or chord names ("Am D Em Bm", "Amaj7 C#m7") are a chord list, not a
+/// key, so it gives none and the audio decides.
+fn find_key(segments: &[&str], is_file: bool) -> Option<Key> {
+    if is_file && segments.iter().filter(|s| is_note_name(s)).count() >= 2 {
+        return None;
+    }
     for (i, seg) in segments.iter().enumerate() {
-        if let Some(k) = parse_key_token(seg) {
-            return Some(k);
-        }
-        // "A minor", "F# Maj": a bare note followed by a mode word.
-        if let (Some((pitch, rest)), Some(next)) = (parse_note(seg), segments.get(i + 1))
+        let next = segments.get(i + 1).copied();
+        // "A minor", "Eb Min": a note followed by a mode word.
+        if let (Some((pitch, rest)), Some(next)) = (parse_note(seg), next)
             && rest.is_empty()
-            && let Some(mode) = mode_word(next).filter(|m| *m != Mode::Unspecified)
+            && let Some(mode) = key_mode(next).filter(|m| *m != Mode::Unspecified)
         {
             return Some(Key { pitch, mode });
         }
+        // "F#-1": a note and its octave, i.e. one pitched note, not a key.
+        let octave_follows = next.is_some_and(|n| n.len() == 1 && n.bytes().all(|b| b.is_ascii_digit()));
+        if let Some(k) = parse_key_token(seg).filter(|_| !octave_follows) {
+            return Some(k);
+        }
     }
     None
+}
+
+/// A segment naming a note or a chord: `A`, `F#`, `Am`, `C#m7`, `Amaj7`, `Gsus4`.
+fn is_note_name(seg: &str) -> bool {
+    let Some((_, rest)) = parse_note(seg) else {
+        return false;
+    };
+    if !seg.starts_with(|c: char| c.is_ascii_uppercase()) {
+        return false;
+    }
+    let lower = rest.to_ascii_lowercase();
+    let after_mode = ["major", "minor", "maj", "min", "m"]
+        .iter()
+        .find_map(|m| lower.strip_prefix(m))
+        .unwrap_or(&lower);
+    after_mode.is_empty()
+        || after_mode.starts_with(|c: char| c.is_ascii_digit())
+        || ["sus", "add", "dim", "aug"]
+            .iter()
+            .any(|q| after_mode.starts_with(q))
+}
+
+/// Like `mode_word`, but a lone capital "M" is not a mode: "FM" and "AM" are
+/// synthesis and radio, not F minor and A minor.
+fn key_mode(s: &str) -> Option<Mode> {
+    if s == "M" { None } else { mode_word(s) }
 }
 
 /// One token that is a whole key: `Am`, `C#m`, `Bbmin`, `F#maj`, `Ebminor`, `G#`.
@@ -658,7 +693,7 @@ fn parse_key_token(tok: &str) -> Option<Key> {
     let (pitch, rest) = parse_note(tok)?;
     let upper = tok.starts_with(|c: char| c.is_ascii_uppercase());
     let has_accidental = tok.len() - rest.len() > 1;
-    match mode_word(rest)? {
+    match key_mode(rest)? {
         Mode::Unspecified if rest.is_empty() => (has_accidental && upper).then_some(Key {
             pitch,
             mode: Mode::Unspecified,
@@ -787,6 +822,50 @@ mod tests {
             "x/Deep Ambience.wav",
             "x/Kick_C.wav",
             "x/Dmx Kit.wav",
+        ] {
+            assert_eq!(tags_for(name).key, None, "{name}");
+        }
+    }
+
+    #[test]
+    fn spelled_out_keys_in_capitals() {
+        assert_eq!(
+            tags_for("x/ICON - X PARADOX 133 CMIN.mp3").key,
+            key(0, Mode::Minor)
+        );
+        assert_eq!(tags_for("x/Bass_Loop_35_150_Eb_Min.wav").key, key(3, Mode::Minor));
+    }
+
+    #[test]
+    fn fm_and_am_are_not_keys() {
+        for name in [
+            "x/62_HarpsiFM_DX100_D3.wav",
+            "x/AM Funk/25 AM Funk OB C#0.wav",
+            "x/Tom FM Short Synare F 06.wav",
+            "x/FM Bass.wav",
+        ] {
+            assert_eq!(tags_for(name).key, None, "{name}");
+        }
+    }
+
+    #[test]
+    fn chord_lists_give_no_key() {
+        for name in [
+            "x/Melodyloop 036 Am D Em Bm 125BPM.wav",
+            "x/Melodyloop 068 Amaj7-9 C#m7-9 Emaj7 F#m7-11 G#m 124BPM.wav",
+            "x/Melodyloop 039 A B F# 122BPM.wav",
+        ] {
+            assert_eq!(tags_for(name).key, None, "{name}");
+        }
+    }
+
+    #[test]
+    fn octave_numbers_are_notes_not_keys() {
+        for name in [
+            "x/Organ_A#-1.wav",
+            "x/FunkWhiz_SH5_F#-1.wav",
+            "x/OB C#0.wav",
+            "x/Pad F#2.wav",
         ] {
             assert_eq!(tags_for(name).key, None, "{name}");
         }
