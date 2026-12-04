@@ -163,6 +163,9 @@ pub fn decode_cache(bytes: &[u8]) -> io::Result<Cache> {
     cache.entries.reserve_exact(n);
     for _ in 0..n {
         let root = u16::from_le_bytes(r.array()?);
+        if usize::from(root) >= cache.roots.len() {
+            return Err(invalid("unknown root"));
+        }
         let size = u64::from_le_bytes(r.array()?);
         let mtime = u64::from_le_bytes(r.array()?);
         let rel_path = r.str()?.to_owned();
@@ -362,6 +365,45 @@ mod tests {
                 entries
             }
         );
+    }
+
+    #[test]
+    fn damaged_cache_never_panics() {
+        let entries = [
+            Entry {
+                root: 0,
+                rel_path: "Kicks/a.wav".into(),
+                size: 1,
+                mtime: 1,
+            },
+            Entry {
+                root: 1,
+                rel_path: "b.wav".into(),
+                size: 2,
+                mtime: 2,
+            },
+        ];
+        let bytes = encode_cache(
+            &[PathBuf::from("/a"), PathBuf::from("/b")],
+            &[true, false],
+            entries.iter(),
+        );
+        for i in 0..bytes.len() {
+            for x in [0x01, 0x80, 0xFF] {
+                let mut bad = bytes.clone();
+                bad[i] ^= x;
+                if let Ok(cache) = decode_cache(&bad) {
+                    assert_eq!(cache.roots.len(), cache.online.len());
+                    assert!(
+                        cache
+                            .entries
+                            .iter()
+                            .all(|e| usize::from(e.root) < cache.roots.len()),
+                        "byte {i}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

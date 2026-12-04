@@ -231,6 +231,9 @@ pub fn decode(bytes: &[u8]) -> io::Result<(Vec<PathBuf>, Vec<Record>)> {
     let mut records = Vec::with_capacity(n);
     for _ in 0..n {
         let root = u16::from_le_bytes(r.array()?);
+        if usize::from(root) >= roots.len() {
+            return Err(invalid("unknown root"));
+        }
         let size = u64::from_le_bytes(r.array()?);
         let mtime = u64::from_le_bytes(r.array()?);
         let features = r.array()?;
@@ -306,6 +309,23 @@ mod tests {
         let mut extra = bytes.clone();
         extra.push(0);
         assert!(decode(&extra).is_err());
+    }
+
+    #[test]
+    fn damaged_files_never_panic() {
+        let bytes = encode(&roots(), &(0..3).map(record).collect::<Vec<_>>());
+        for i in 0..bytes.len() {
+            for x in [0x01, 0x80, 0xFF] {
+                let mut bad = bytes.clone();
+                bad[i] ^= x;
+                if let Ok((roots, records)) = decode(&bad) {
+                    for r in &records {
+                        assert!(usize::from(r.root) < roots.len(), "byte {i}");
+                        let _ = r.packed().audio();
+                    }
+                }
+            }
+        }
     }
 
     #[test]
