@@ -1,0 +1,30 @@
+[package]
+name = "cratedig"
+version = "0.1.0"
+edition = "2024"
+description = "A fast, lightweight sample browser for your own sample library"
+license = "MIT"
+publish = false
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
+symphonia = { version = "0.6", default-features = false, features = ["wav", "aiff", "pcm", "adpcm", "flac", "mp3", "ogg", "vorbis"] }
+walkdir = "2.5"
+# Must match the version eframe implements (for handing the window to `drag`).
+raw-window-handle = "0.6"
+
+# Dragging files out of the window into another app (FL Studio, Finder, ...).
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+drag = "2.1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Keep debug builds usable: decoding audio unoptimized is painfully slow.
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,1118 @@
+//! The window: sidebar, file list, tags and waveform, in the spirit of
+//! Ableton's browser.
+//!
+//! Drawing never touches the disk. Indexing and decoding run on background
+//! threads that wake the UI when they have something; with nothing playing
+//! and no input, the app does no work at all.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, TextEdit, Ui,
+    Vec2, collapsing_header::CollapsingState,
+};
+
+use crate::audio::{Clip, Loader, Preview};
+use crate::drag_out;
+use crate::labels::{Label, Labels};
+use crate::library::{FolderId, Library, SampleId, Scope, SortKey, display_name};
+use crate::naming::{Group, Kind};
+use crate::scan::{IndexEvent, Indexer};
+use crate::store;
+
+const ROW_H: f32 = 18.0;
+const SIZE_COL_W: f32 = 72.0;
+const PLAYHEAD_FPS: f32 = 30.0;
+
+mod theme {
+    use eframe::egui::Color32;
+    pub const LIST_BG: Color32 = Color32::from_rgb(0x1E, 0x1E, 0x1E);
+    pub const PANEL_BG: Color32 = Color32::from_rgb(0x28, 0x28, 0x28);
+    pub const TEXT: Color32 = Color32::from_rgb(0xC8, 0xC8, 0xC8);
+    pub const DIM: Color32 = Color32::from_rgb(0x8C, 0x8C, 0x8C);
+    pub const OFFLINE: Color32 = Color32::from_rgb(0x66, 0x66, 0x66);
+    pub const HOVER: Color32 = Color32::from_rgb(0x2C, 0x2C, 0x2C);
+    pub const SELECTED: Color32 = Color32::from_rgb(0x8F, 0xA2, 0xB5);
+    pub const SELECTED_TEXT: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
+    pub const SECTION: Color32 = Color32::from_rgb(0x78, 0x78, 0x78);
+    pub const WAVE: Color32 = Color32::from_rgb(0x9A, 0xA8, 0xB6);
+    pub const WAVE_BG: Color32 = Color32::from_rgb(0x19, 0x19, 0x19);
+    pub const PLAYHEAD: Color32 = Color32::from_rgb(0xF2, 0x8C, 0x28);
+    pub const TAG_BG: Color32 = Color32::from_rgb(0x3A, 0x3A, 0x3A);
+}
+
+/// Something the user did while a frame was being drawn. Collected during
+/// drawing (which borrows the library) and applied afterwards.
+enum Action {
+    Scope(Scope),
+    Select { id: SampleId, play: bool },
+    Drag(SampleId),
+    Label(SampleId, Option<Label>),
+    Reveal(SampleId),
+    Sort(SortKey),
+    PlaySelected,
+    RemovePlace(usize),
+}
+
+struct Files {
+    places: PathBuf,
+    index: PathBuf,
+    labels: PathBuf,
+}
+
+pub struct App {
+    files: Option<Files>,
+    places: Vec<PathBuf>,
+    labels: Labels,
+    indexer: Indexer,
+    library: Library,
+    /// False until the first library (cached or scanned) arrives.
+    loaded: bool,
+    scanning: bool,
+
+    scope: Scope,
+    search: String,
+    sort: SortKey,
+    ascending: bool,
+    visible: Vec<SampleId>,
+    visible_dirty: bool,
+
+    selected: Option<SampleId>,
+    scroll_to_selected: bool,
+    /// List scroll offset and height from the last frame.
+    list_view: (f32, f32),
+    focus_search: bool,
+
+    loader: Option<Loader>,
+    preview: Preview,
+    /// Decode in flight: request id, sample, play when ready.
+    pending: Option<(u64, SampleId, bool)>,
+    clip: Option<(SampleId, Arc<Clip>)>,
+    auto_preview: bool,
+
+    status: Option<String>,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, extra_places: Vec<PathBuf>) -> Self {
+        apply_style(&cc.egui_ctx);
+
+        let mut status = None;
+        let files = store::data_dir().map(|d| Files {
+            places: d.join("places.txt"),
+            index: d.join("index.bin"),
+            labels: d.join("labels.tsv"),
+        });
+        if files.is_none() {
+            status = Some("Can't find a folder for settings; nothing will be saved.".to_owned());
+        }
+
+        let mut places = files
+            .as_ref()
+            .map_or_else(|| Ok(Vec::new()), |f| store::load_places(&f.places))
+            .unwrap_or_else(|e| {
+                status = Some(format!("Couldn't read your places: {e}"));
+                Vec::new()
+            });
+        let labels = files
+            .as_ref()
+            .map_or_else(|| Ok(Labels::default()), |f| Labels::load(&f.labels))
+            .unwrap_or_else(|e| {
+                status = Some(format!("Couldn't read your color labels: {e}"));
+                Labels::default()
+            });
+
+        let mut added = false;
+        for p in extra_places {
+            if !places.contains(&p) {
+                places.push(p);
+                added = true;
+            }
+        }
+
+        let ctx = cc.egui_ctx.clone();
+        let index_file = files.as_ref().map_or_else(
+            || std::env::temp_dir().join("cratedig-index.bin"),
+            |f| f.index.clone(),
+        );
+        let indexer = Indexer::new(index_file, move || ctx.request_repaint());
+
+        let ctx = cc.egui_ctx.clone();
+        let loader = Loader::new(move || ctx.request_repaint())
+            .map_err(|e| status = Some(format!("Previews are off: {e}")))
+            .ok();
+
+        let mut app = Self {
+            files,
+            places,
+            labels,
+            indexer,
+            library: Library::default(),
+            loaded: false,
+            scanning: false,
+            scope: Scope::All,
+            search: String::new(),
+            sort: SortKey::Name,
+            ascending: true,
+            visible: Vec::new(),
+            visible_dirty: true,
+            selected: None,
+            scroll_to_selected: false,
+            list_view: (0.0, 0.0),
+            focus_search: false,
+            loader,
+            preview: Preview::default(),
+            pending: None,
+            clip: None,
+            auto_preview: true,
+            status,
+        };
+        if added {
+            app.save_places();
+        }
+        app.reindex();
+        app
+    }
+
+    // ---- state changes -------------------------------------------------------
+
+    fn reindex(&mut self) {
+        self.scanning = true;
+        self.indexer.start(self.places.clone());
+    }
+
+    fn save_places(&mut self) {
+        if let Some(f) = &self.files
+            && let Err(e) = store::save_places(&f.places, &self.places)
+        {
+            self.status = Some(format!("Couldn't save your places: {e}"));
+        }
+    }
+
+    fn add_place(&mut self, dir: PathBuf) {
+        if !self.places.contains(&dir) {
+            self.places.push(dir);
+            self.save_places();
+            self.reindex();
+        }
+    }
+
+    fn remove_place(&mut self, index: usize) {
+        if index < self.places.len() {
+            self.places.remove(index);
+            self.save_places();
+            self.scope = Scope::All;
+            self.reindex();
+        }
+    }
+
+    /// Swaps in a freshly built library, keeping the selection and the open
+    /// folder when they still exist.
+    fn install_library(&mut self, mut library: Library) {
+        for (path, label) in self.labels.iter() {
+            if let Some(id) = library.find(path) {
+                library.set_label(id, Some(label));
+            }
+        }
+        let selected_path = self.selected.map(|id| self.library.abs_path(id));
+        let folder = match self.scope {
+            Scope::Folder(f) => Some(self.library.folder_trail(f)),
+            _ => None,
+        };
+
+        self.library = library;
+        self.loaded = true;
+        self.selected = selected_path.and_then(|p| self.library.find(&p));
+        if let Some((root, trail)) = folder {
+            self.scope = self
+                .library
+                .folder_at(root, &trail)
+                .map_or(Scope::All, Scope::Folder);
+        }
+        // Ids changed; a decoded clip or a pending decode may now point at
+        // the wrong file.
+        self.clip = None;
+        self.pending = None;
+        self.visible_dirty = true;
+    }
+
+    fn set_label(&mut self, id: SampleId, label: Option<Label>) {
+        self.library.set_label(id, label);
+        self.labels.set(self.library.abs_path(id), label);
+        if let Some(f) = &self.files
+            && let Err(e) = self.labels.save(&f.labels)
+        {
+            self.status = Some(format!("Couldn't save color labels: {e}"));
+        }
+        if matches!(self.scope, Scope::Label(_)) {
+            self.visible_dirty = true;
+        }
+    }
+
+    fn select(&mut self, id: SampleId, play: bool) {
+        let changed = self.selected != Some(id);
+        self.selected = Some(id);
+        if changed {
+            self.preview.stop();
+        }
+        match &self.clip {
+            Some((clip_id, clip)) if *clip_id == id => {
+                if play {
+                    let clip = Arc::clone(clip);
+                    self.play(&clip);
+                }
+            }
+            _ => {
+                self.clip = None;
+                if let Some(loader) = &mut self.loader {
+                    let req = loader.request(self.library.abs_path(id));
+                    self.pending = Some((req, id, play));
+                }
+            }
+        }
+    }
+
+    fn play(&mut self, clip: &Clip) {
+        if let Err(e) = self.preview.play(clip) {
+            self.status = Some(e);
+        }
+    }
+
+    fn toggle_play(&mut self) {
+        if self.preview.is_playing() {
+            self.preview.stop();
+        } else if let Some(id) = self.selected {
+            self.select(id, true);
+        }
+    }
+
+    fn move_selection(&mut self, delta: isize) {
+        if self.visible.is_empty() {
+            return;
+        }
+        let last = self.visible.len() - 1;
+        let pos = match self
+            .selected
+            .and_then(|id| self.visible.iter().position(|&v| v == id))
+        {
+            Some(p) => p.saturating_add_signed(delta).min(last),
+            None if delta < 0 => last,
+            None => 0,
+        };
+        self.scroll_to_selected = true;
+        self.select(self.visible[pos], self.auto_preview);
+    }
+
+    fn apply(&mut self, action: Action, frame: &eframe::Frame) {
+        match action {
+            Action::Scope(scope) => {
+                self.scope = scope;
+                self.visible_dirty = true;
+            }
+            Action::Select { id, play } => self.select(id, play),
+            Action::Drag(id) => {
+                self.selected = Some(id);
+                if let Err(e) = drag_out::start(frame, self.library.abs_path(id)) {
+                    self.status = Some(e);
+                }
+            }
+            Action::Label(id, label) => self.set_label(id, label),
+            Action::Reveal(id) => {
+                if let Err(e) = reveal(&self.library.abs_path(id)) {
+                    self.status = Some(format!("Couldn't open the folder: {e}"));
+                }
+            }
+            Action::Sort(key) => {
+                if self.sort == key {
+                    self.ascending = !self.ascending;
+                } else {
+                    self.sort = key;
+                    self.ascending = true;
+                }
+                self.library.sort(&mut self.visible, self.sort, self.ascending);
+                self.scroll_to_selected = true;
+            }
+            Action::PlaySelected => self.toggle_play(),
+            Action::RemovePlace(i) => self.remove_place(i),
+        }
+    }
+
+    // ---- per-frame bookkeeping -----------------------------------------------
+
+    fn poll_background(&mut self) {
+        while let Some(event) = self.indexer.poll() {
+            match event {
+                IndexEvent::Ready(library) => self.install_library(*library),
+                IndexEvent::Scanned { skipped } => {
+                    self.scanning = false;
+                    if skipped > 0 {
+                        self.status = Some(format!(
+                            "{} files or folders couldn't be read",
+                            fmt_count(skipped)
+                        ));
+                    }
+                }
+                IndexEvent::Failed(msg) => {
+                    self.scanning = false;
+                    self.status = Some(msg);
+                }
+            }
+        }
+
+        let Some((req, result)) = self.loader.as_ref().and_then(Loader::poll) else {
+            return;
+        };
+        let Some((pending_req, id, play)) = self.pending else {
+            return;
+        };
+        if req != pending_req {
+            return;
+        }
+        self.pending = None;
+        match result {
+            Ok(clip) => {
+                if play {
+                    self.play(&clip);
+                }
+                self.clip = Some((id, clip));
+            }
+            Err(e) => self.status = Some(format!("Can't preview {}: {e}", self.library.file_name(id))),
+        }
+    }
+
+    fn handle_keys(&mut self, ctx: &egui::Context) {
+        let search_focused = ctx.memory(|m| m.has_focus(search_id()));
+        // Escape clears the search, but is left alone otherwise so it can
+        // still close menus.
+        let has_search = !self.search.is_empty();
+        let (find, up, down, space, escape) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::COMMAND, Key::F),
+                i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                i.consume_key(Modifiers::NONE, Key::ArrowDown),
+                !search_focused && i.consume_key(Modifiers::NONE, Key::Space),
+                has_search && i.consume_key(Modifiers::NONE, Key::Escape),
+            )
+        });
+        if find {
+            self.focus_search = true;
+        }
+        if up {
+            self.move_selection(-1);
+        }
+        if down {
+            self.move_selection(1);
+        }
+        if space {
+            self.toggle_play();
+        }
+        if escape {
+            self.search.clear();
+            self.visible_dirty = true;
+        }
+    }
+
+    fn handle_dropped_folders(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
+        for path in dropped {
+            if path.is_dir() {
+                self.add_place(path);
+            } else {
+                self.status = Some("Drop a folder (not a file) to add it to Places.".to_owned());
+            }
+        }
+    }
+
+    fn refresh_visible(&mut self) {
+        if self.visible_dirty {
+            self.visible_dirty = false;
+            self.library.query(self.scope, &self.search, &mut self.visible);
+            if (self.sort, self.ascending) != (SortKey::Name, true) {
+                self.library.sort(&mut self.visible, self.sort, self.ascending);
+            }
+        }
+    }
+
+    fn schedule_repaint(&mut self, ctx: &egui::Context) {
+        if self.preview.is_playing() {
+            ctx.request_repaint_after(Duration::from_secs_f32(1.0 / PLAYHEAD_FPS));
+        }
+        if let Some(wait) = self.preview.release_if_idle() {
+            ctx.request_repaint_after(wait);
+        }
+    }
+
+    // ---- drawing -------------------------------------------------------------
+
+    fn top_bar(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let count = if self.loaded {
+                let n = self.visible.len();
+                format!("{} {}", fmt_count(n), if n == 1 { "sample" } else { "samples" })
+            } else {
+                "Loading…".to_owned()
+            };
+            let right_w = 110.0;
+            let edit = TextEdit::singleline(&mut self.search)
+                .id(search_id())
+                .hint_text(SEARCH_HINT)
+                .desired_width((ui.available_width() - right_w).max(80.0));
+            let resp = ui.add(edit);
+            if self.focus_search {
+                self.focus_search = false;
+                resp.request_focus();
+                // Select what's there so typing replaces it, like most apps.
+                if let Some(mut state) = TextEdit::load_state(ui.ctx(), resp.id) {
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::select_all_str(&self.search)));
+                    state.store(ui.ctx(), resp.id);
+                }
+            }
+            if resp.changed() {
+                self.visible_dirty = true;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(count).color(theme::DIM));
+                if self.scanning && self.loaded {
+                    ui.add(egui::Spinner::new().size(10.0))
+                        .on_hover_text("Checking your folders for changes");
+                }
+            });
+        });
+    }
+
+    fn sidebar(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let lib = &self.library;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+
+                section(ui, "Colors");
+                for label in Label::ALL {
+                    let [r, g, b] = label.rgb();
+                    let row = NavRow {
+                        text: label.name(),
+                        count: Some(lib.label_count(label)),
+                        dot: Some(Color32::from_rgb(r, g, b)),
+                        selected: self.scope == Scope::Label(label),
+                        dimmed: false,
+                    };
+                    if row.show(ui).clicked() {
+                        actions.push(Action::Scope(Scope::Label(label)));
+                    }
+                }
+
+                section(ui, "Library");
+                let all = NavRow::plain("All", Some(lib.len()), self.scope == Scope::All);
+                if all.show(ui).clicked() {
+                    actions.push(Action::Scope(Scope::All));
+                }
+                for group in Group::ALL {
+                    let row = NavRow::plain(
+                        group.label(),
+                        Some(lib.group_count(group) as usize),
+                        self.scope == Scope::Group(group),
+                    );
+                    if row.show(ui).clicked() {
+                        actions.push(Action::Scope(Scope::Group(group)));
+                    }
+                }
+                for (kind, text) in [(Kind::Loop, "Loops"), (Kind::OneShot, "One Shots")] {
+                    let row = NavRow::plain(
+                        text,
+                        Some(lib.kind_count(kind) as usize),
+                        self.scope == Scope::Kind(kind),
+                    );
+                    if row.show(ui).clicked() {
+                        actions.push(Action::Scope(Scope::Kind(kind)));
+                    }
+                }
+
+                section(ui, "Places");
+                for (i, root) in self.places.iter().enumerate() {
+                    // The library may still be the previous one while a new place
+                    // is being indexed.
+                    if i < lib.roots().len() && lib.roots()[i] == *root {
+                        let id = Id::unique(("place", root));
+                        self.folder_tree(ui, lib.root_folder(i), id, Some((i, lib.is_online(i))), actions);
+                    } else {
+                        NavRow::plain(&display_name(root), None, false).dim().show(ui);
+                    }
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new("Drop a folder here to add it")
+                        .color(theme::SECTION)
+                        .small(),
+                );
+            });
+    }
+
+    /// One folder and, when expanded, its subfolders. `place` is set for the
+    /// top level: (index in places, online).
+    fn folder_tree(
+        &self,
+        ui: &mut Ui,
+        folder: FolderId,
+        id: Id,
+        place: Option<(usize, bool)>,
+        actions: &mut Vec<Action>,
+    ) {
+        let lib = &self.library;
+        let f = lib.folder(folder);
+        let selected = self.scope == Scope::Folder(folder);
+        let offline = place.is_some_and(|(_, online)| !online);
+        let text = if offline {
+            format!("{} (offline)", f.name)
+        } else {
+            f.name.clone()
+        };
+
+        let row_actions = |resp: &egui::Response, actions: &mut Vec<Action>| {
+            if resp.clicked() {
+                actions.push(Action::Scope(Scope::Folder(folder)));
+            }
+            if let Some((index, _)) = place {
+                resp.context_menu(|ui| {
+                    if ui.button("Remove from Places").clicked() {
+                        actions.push(Action::RemovePlace(index));
+                    }
+                });
+            }
+        };
+
+        let row = NavRow {
+            text: &text,
+            count: None,
+            dot: None,
+            selected,
+            dimmed: offline,
+        };
+        if f.children.is_empty() {
+            // Line up with folders that have an expand arrow.
+            ui.horizontal(|ui| {
+                ui.add_space(ui.spacing().icon_width + 2.0);
+                let resp = row.show(ui);
+                row_actions(&resp, actions);
+            });
+            return;
+        }
+        let state = CollapsingState::load_with_default_open(ui.ctx(), id, false);
+        let (_arrow, header, _body) = state.show_header(ui, |ui| row.show(ui)).body(|ui| {
+            for &child in &f.children {
+                let name = &lib.folder(child).name;
+                self.folder_tree(ui, child, id.with(name), None, actions);
+            }
+        });
+        row_actions(&header.inner, actions);
+    }
+
+    fn file_list(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        if !self.loaded {
+            ui.centered_and_justified(|ui| {
+                ui.label(egui::RichText::new("Loading your library…").color(theme::DIM))
+            });
+            return;
+        }
+        if self.places.is_empty() {
+            ui.centered_and_justified(|ui| {
+                ui.label(
+                    egui::RichText::new("Drag a sample folder onto this window to add it.").color(theme::DIM),
+                );
+            });
+            return;
+        }
+        if self.library.is_empty() && !self.scanning {
+            ui.centered_and_justified(|ui| {
+                ui.label(egui::RichText::new("No audio files found in your places.").color(theme::DIM));
+            });
+            return;
+        }
+
+        self.list_header(ui, actions);
+
+        let gap = ui.spacing().item_spacing.y;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        if self.scroll_to_selected {
+            self.scroll_to_selected = false;
+            if let Some(pos) = self
+                .selected
+                .and_then(|id| self.visible.iter().position(|&v| v == id))
+            {
+                let (offset, view_h) = self.list_view;
+                let top = pos as f32 * ROW_H;
+                if top < offset {
+                    scroll = scroll.vertical_scroll_offset(top);
+                } else if top + ROW_H > offset + view_h {
+                    scroll = scroll.vertical_scroll_offset(top + ROW_H - view_h);
+                }
+            }
+        }
+
+        let output = scroll.show_rows(ui, ROW_H, self.visible.len(), |ui, rows| {
+            for &id in &self.visible[rows] {
+                self.file_row(ui, id, actions);
+            }
+        });
+        self.list_view = (output.state.clamped_offset().y, output.inner_rect.height());
+        ui.spacing_mut().item_spacing.y = gap;
+    }
+
+    fn list_header(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H + 2.0), Sense::hover());
+        let name_rect = Rect::from_min_max(rect.min, Pos2::new(rect.max.x - SIZE_COL_W, rect.max.y));
+        let size_rect = Rect::from_min_max(Pos2::new(rect.max.x - SIZE_COL_W, rect.min.y), rect.max);
+        for (r, key, text, align) in [
+            (name_rect, SortKey::Name, "Name", Align2::LEFT_CENTER),
+            (size_rect, SortKey::Size, "Size", Align2::RIGHT_CENTER),
+        ] {
+            let resp = ui.interact(r, Id::unique(("sort", text)), Sense::click());
+            let color = if resp.hovered() { theme::TEXT } else { theme::DIM };
+            let left = align == Align2::LEFT_CENTER;
+            let pos = if left {
+                r.left_center() + Vec2::X * 6.0
+            } else {
+                r.right_center() - Vec2::X * 8.0
+            };
+            let text_rect = ui
+                .painter()
+                .text(pos, align, text, FontId::proportional(11.5), color);
+            if self.sort == key {
+                // The default fonts have no arrow glyphs, so draw the arrow.
+                let x = if left {
+                    text_rect.right() + 8.0
+                } else {
+                    text_rect.left() - 8.0
+                };
+                sort_arrow(ui.painter(), Pos2::new(x, r.center().y), self.ascending, color);
+            }
+            if resp.clicked() {
+                actions.push(Action::Sort(key));
+            }
+        }
+        ui.painter()
+            .hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, theme::HOVER));
+    }
+
+    fn file_row(&self, ui: &mut Ui, id: SampleId, actions: &mut Vec<Action>) {
+        let (rect, resp) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click_and_drag());
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let selected = self.selected == Some(id);
+        let painter = ui.painter();
+        if selected {
+            painter.rect_filled(rect, CornerRadius::ZERO, theme::SELECTED);
+        } else if resp.hovered() {
+            painter.rect_filled(rect, CornerRadius::ZERO, theme::HOVER);
+        }
+        let text_color = if selected {
+            theme::SELECTED_TEXT
+        } else {
+            theme::TEXT
+        };
+        let font = FontId::proportional(12.0);
+
+        let mut x = rect.left() + 6.0;
+        if let Some(label) = self.library.label(id) {
+            let [r, g, b] = label.rgb();
+            painter.circle_filled(
+                Pos2::new(x + 4.0, rect.center().y),
+                3.5,
+                Color32::from_rgb(r, g, b),
+            );
+        }
+        x += 12.0;
+
+        let name_clip = Rect::from_min_max(
+            Pos2::new(x, rect.top()),
+            Pos2::new(rect.right() - SIZE_COL_W - 4.0, rect.bottom()),
+        );
+        painter.with_clip_rect(name_clip).text(
+            Pos2::new(x, rect.center().y),
+            Align2::LEFT_CENTER,
+            self.library.file_name(id),
+            font.clone(),
+            text_color,
+        );
+        painter.text(
+            Pos2::new(rect.right() - 8.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            fmt_size(self.library.size(id)),
+            font,
+            if selected {
+                theme::SELECTED_TEXT
+            } else {
+                theme::DIM
+            },
+        );
+
+        if resp.drag_started() {
+            actions.push(Action::Drag(id));
+        } else if resp.clicked() {
+            actions.push(Action::Select {
+                id,
+                play: self.auto_preview,
+            });
+        }
+        resp.context_menu(|ui| {
+            ui.menu_button("Color", |ui| {
+                for label in Label::ALL {
+                    if ui.button(label.name()).clicked() {
+                        actions.push(Action::Label(id, Some(label)));
+                    }
+                }
+                ui.separator();
+                if ui.button("None").clicked() {
+                    actions.push(Action::Label(id, None));
+                }
+            });
+            if ui.button(REVEAL_LABEL).clicked() {
+                actions.push(Action::Reveal(id));
+            }
+            if ui.button("Copy Path").clicked() {
+                ui.ctx()
+                    .copy_text(self.library.abs_path(id).display().to_string());
+            }
+        });
+    }
+
+    fn bottom_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let preview = egui::Button::selectable(self.auto_preview, "Preview").small();
+            if ui
+                .add(preview)
+                .on_hover_text("Play samples when you select them")
+                .clicked()
+            {
+                self.auto_preview = !self.auto_preview;
+            }
+            ui.label(egui::RichText::new("Tags:").color(theme::DIM).small());
+            if let Some(id) = self.selected {
+                for tag in tag_texts(&self.library, id) {
+                    egui::Frame::new()
+                        .fill(theme::TAG_BG)
+                        .corner_radius(3)
+                        .inner_margin(egui::Margin::symmetric(5, 1))
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new(tag).color(theme::TEXT).small())
+                        });
+                }
+            }
+            // Messages live down here so they never shift the list around.
+            if let Some(msg) = &self.status {
+                let mut dismiss = false;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    dismiss = ui.small_button("×").on_hover_text("Dismiss").clicked();
+                    let text = egui::RichText::new(msg).color(theme::PLAYHEAD).small();
+                    ui.add(egui::Label::new(text).truncate()).on_hover_text(msg);
+                });
+                if dismiss {
+                    self.status = None;
+                }
+            }
+        });
+        ui.add_space(3.0);
+        self.waveform(ui, actions);
+        ui.add_space(4.0);
+    }
+
+    fn waveform(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, CornerRadius::same(2), theme::WAVE_BG);
+
+        let Some((clip_id, clip)) = &self.clip else {
+            return;
+        };
+        if self.selected != Some(*clip_id) || clip.peaks.is_empty() {
+            return;
+        }
+        let mid = rect.center().y;
+        let half = rect.height() * 0.45;
+        let cols = rect.width().max(1.0) as usize;
+        let n = clip.peaks.len();
+        for col in 0..cols {
+            let peak = clip.peaks[(col * n / cols).min(n - 1)];
+            // Whole pixels, at least 1px tall, so silence reads as a solid line.
+            let x = (rect.left() + col as f32).floor();
+            let top = (mid - peak * half).floor();
+            let bottom = (mid + peak * half).ceil().max(top + 1.0);
+            let bar = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + 1.0, bottom));
+            painter.rect_filled(bar, CornerRadius::ZERO, theme::WAVE);
+        }
+        if let Some(pos) = self.preview.position() {
+            let t = (pos.as_secs_f32() / clip.duration.as_secs_f32().max(f32::EPSILON)).clamp(0.0, 1.0);
+            let x = rect.left() + t * rect.width();
+            painter.line_segment(
+                [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+                Stroke::new(1.5, theme::PLAYHEAD),
+            );
+        }
+        if resp.clicked() {
+            actions.push(Action::PlaySelected);
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.poll_background();
+        self.handle_dropped_folders(&ctx);
+        self.handle_keys(&ctx);
+        self.refresh_visible();
+
+        let mut actions = Vec::new();
+        let panel_frame = egui::Frame::new()
+            .fill(theme::PANEL_BG)
+            .inner_margin(egui::Margin::symmetric(8, 6));
+
+        egui::Panel::top("top")
+            .frame(panel_frame)
+            .show(ui, |ui| self.top_bar(ui));
+        egui::Panel::bottom("bottom")
+            .frame(panel_frame.inner_margin(egui::Margin::symmetric(8, 2)))
+            .show(ui, |ui| self.bottom_bar(ui, &mut actions));
+        egui::Panel::left("sidebar")
+            .frame(panel_frame)
+            .resizable(true)
+            .default_size(190.0)
+            .size_range(130.0..=400.0)
+            .show(ui, |ui| self.sidebar(ui, &mut actions));
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            ui.painter()
+                .rect_filled(ui.max_rect(), CornerRadius::ZERO, theme::LIST_BG);
+            self.file_list(ui, &mut actions);
+        });
+
+        for action in actions {
+            self.apply(action, frame);
+        }
+        // Actions may have changed the scope or selection; draw it now rather
+        // than on the next input.
+        if self.visible_dirty {
+            ctx.request_repaint();
+        }
+        self.schedule_repaint(&ctx);
+    }
+}
+
+// ---- small widgets -----------------------------------------------------------
+
+struct NavRow<'a> {
+    text: &'a str,
+    count: Option<usize>,
+    dot: Option<Color32>,
+    selected: bool,
+    dimmed: bool,
+}
+
+impl<'a> NavRow<'a> {
+    fn plain(text: &'a str, count: Option<usize>, selected: bool) -> Self {
+        Self {
+            text,
+            count,
+            dot: None,
+            selected,
+            dimmed: false,
+        }
+    }
+
+    fn dim(mut self) -> Self {
+        self.dimmed = true;
+        self
+    }
+
+    fn show(&self, ui: &mut Ui) -> egui::Response {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
+        let painter = ui.painter();
+        if self.selected {
+            painter.rect_filled(rect, CornerRadius::same(2), theme::SELECTED);
+        } else if resp.hovered() {
+            painter.rect_filled(rect, CornerRadius::same(2), theme::HOVER);
+        }
+        let color = match (self.selected, self.dimmed) {
+            (true, _) => theme::SELECTED_TEXT,
+            (false, true) => theme::OFFLINE,
+            (false, false) => theme::TEXT,
+        };
+        let mut x = rect.left() + 4.0;
+        if let Some(dot) = self.dot {
+            painter.circle_filled(Pos2::new(x + 4.0, rect.center().y), 4.0, dot);
+            x += 14.0;
+        }
+        let font = FontId::proportional(12.0);
+        let count_w = if let Some(n) = self.count {
+            let r = painter.text(
+                Pos2::new(rect.right() - 4.0, rect.center().y),
+                Align2::RIGHT_CENTER,
+                fmt_count(n),
+                FontId::proportional(10.5),
+                if self.selected {
+                    theme::SELECTED_TEXT
+                } else {
+                    theme::SECTION
+                },
+            );
+            r.width() + 8.0
+        } else {
+            0.0
+        };
+        let clip = Rect::from_min_max(
+            Pos2::new(x, rect.top()),
+            Pos2::new(rect.right() - count_w, rect.bottom()),
+        );
+        painter.with_clip_rect(clip).text(
+            Pos2::new(x, rect.center().y),
+            Align2::LEFT_CENTER,
+            self.text,
+            font,
+            color,
+        );
+        resp
+    }
+}
+
+fn sort_arrow(painter: &egui::Painter, center: Pos2, ascending: bool, color: Color32) {
+    let (w, h) = (3.5, 2.5);
+    let dir = if ascending { -1.0 } else { 1.0 };
+    let points = vec![
+        Pos2::new(center.x - w, center.y - dir * h),
+        Pos2::new(center.x + w, center.y - dir * h),
+        Pos2::new(center.x, center.y + dir * h),
+    ];
+    painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+}
+
+fn section(ui: &mut Ui, title: &str) {
+    ui.add_space(10.0);
+    ui.label(egui::RichText::new(title).color(theme::SECTION).size(11.0));
+    ui.add_space(3.0);
+}
+
+fn search_id() -> Id {
+    Id::unique("search")
+}
+
+fn tag_texts(lib: &Library, id: SampleId) -> Vec<String> {
+    let t = lib.tags(id);
+    let mut out = Vec::new();
+    if let Some(k) = t.kind.label() {
+        out.push(k.to_owned());
+    }
+    if let Some(c) = t.category {
+        out.push(c.label().to_owned());
+    }
+    if let Some(bpm) = t.bpm {
+        out.push(format!("{bpm} BPM"));
+    }
+    if let Some(key) = t.key {
+        out.push(key.to_string());
+    }
+    out
+}
+
+fn apply_style(ctx: &egui::Context) {
+    ctx.set_visuals(egui::Visuals::dark());
+    ctx.all_styles_mut(|style| {
+        style.visuals.panel_fill = theme::PANEL_BG;
+        style.visuals.window_fill = theme::PANEL_BG;
+        style.visuals.extreme_bg_color = theme::LIST_BG;
+        style.visuals.override_text_color = Some(theme::TEXT);
+        style.spacing.item_spacing = Vec2::new(6.0, 4.0);
+        style.spacing.interact_size.y = ROW_H;
+        for (text_style, font) in &mut style.text_styles {
+            font.size = match text_style {
+                egui::TextStyle::Small => 10.5,
+                egui::TextStyle::Heading => 15.0,
+                _ => 12.0,
+            };
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+const SEARCH_HINT: &str = "Search (Cmd+F)";
+#[cfg(not(target_os = "macos"))]
+const SEARCH_HINT: &str = "Search (Ctrl+F)";
+
+#[cfg(target_os = "macos")]
+const REVEAL_LABEL: &str = "Show in Finder";
+#[cfg(target_os = "windows")]
+const REVEAL_LABEL: &str = "Show in Explorer";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+const REVEAL_LABEL: &str = "Open Containing Folder";
+
+/// Shows the file in the system file manager.
+fn reveal(path: &Path) -> std::io::Result<()> {
+    let mut cmd;
+    if cfg!(target_os = "macos") {
+        cmd = std::process::Command::new("open");
+        cmd.arg("-R").arg(path);
+    } else if cfg!(windows) {
+        cmd = std::process::Command::new("explorer");
+        cmd.arg(format!("/select,{}", path.display()));
+    } else {
+        cmd = std::process::Command::new("xdg-open");
+        cmd.arg(path.parent().unwrap_or(path));
+    }
+    cmd.spawn().map(drop)
+}
+
+/// "1,234".
+fn fmt_count(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// File sizes the way Ableton shows them: "85 KB", "1.2 MB".
+fn fmt_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    if bytes >= 10 * MB {
+        format!("{} MB", bytes / MB)
+    } else if bytes >= MB {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    } else {
+        format!("{} KB", bytes.div_ceil(KB))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_and_sizes() {
+        assert_eq!(fmt_count(0), "0");
+        assert_eq!(fmt_count(999), "999");
+        assert_eq!(fmt_count(1000), "1,000");
+        assert_eq!(fmt_count(155_212), "155,212");
+        assert_eq!(fmt_size(0), "0 KB");
+        assert_eq!(fmt_size(85 * 1024), "85 KB");
+        assert_eq!(fmt_size(1), "1 KB");
+        assert_eq!(fmt_size(1536 * 1024), "1.5 MB");
+        assert_eq!(fmt_size(40 * 1024 * 1024), "40 MB");
+    }
+}

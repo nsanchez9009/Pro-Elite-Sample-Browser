@@ -1,0 +1,354 @@
+//! Previewing samples: decoding off the UI thread, waveform peaks, playback.
+//!
+//! A file is decoded once into memory; the same buffer feeds playback and the
+//! waveform. The audio device is opened on the first preview and closed again
+//! after a short idle period, so an idle cratedig holds no audio resources.
+
+use std::fs::File;
+use std::num::NonZero;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::time::{Duration, Instant};
+
+use rodio::buffer::SamplesBuffer;
+use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+
+/// Longer files are cut off here; sample libraries are mostly seconds long,
+/// and this bounds memory (2 min of stereo 48 kHz ≈ 46 MB).
+const MAX_PREVIEW: Duration = Duration::from_secs(120);
+/// Resolution of the waveform overview.
+const PEAK_BUCKETS: usize = 1024;
+/// Close the audio device after this long without playing anything.
+const DEVICE_IDLE: Duration = Duration::from_secs(20);
+
+/// A decoded file, ready to play.
+pub struct Clip {
+    source: SamplesBuffer,
+    pub duration: Duration,
+    /// Loudest absolute sample per bucket across all channels, in 0..=1.
+    pub peaks: Vec<f32>,
+}
+
+impl Clip {
+    fn new(samples: Vec<f32>, channels: NonZero<u16>, rate: NonZero<u32>) -> Self {
+        let frames = samples.len() / usize::from(channels.get());
+        let duration = Duration::from_secs_f64(frames as f64 / f64::from(rate.get()));
+        let peaks = peaks(&samples, usize::from(channels.get()), PEAK_BUCKETS);
+        Self {
+            source: SamplesBuffer::new(channels, rate, samples),
+            duration,
+            peaks,
+        }
+    }
+}
+
+pub fn decode(path: &Path) -> Result<Clip, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    let mut format = symphonia::default::get_probe()
+        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
+        .map_err(|e| format!("unsupported file: {e}"))?;
+    let track = format
+        .default_track(TrackType::Audio)
+        .ok_or("no audio in this file")?;
+    let track_id = track.id;
+    let params = track
+        .codec_params
+        .as_ref()
+        .and_then(|p| p.audio())
+        .ok_or("no audio in this file")?;
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(params, &AudioDecoderOptions::default())
+        .map_err(|e| format!("unsupported codec: {e}"))?;
+
+    let mut samples: Vec<f32> = Vec::new();
+    let mut format_info: Option<(NonZero<u16>, NonZero<u32>, usize)> = None;
+    loop {
+        let packet = match format.next_packet() {
+            Ok(Some(p)) => p,
+            Ok(None) => break,
+            // Some files end without a clean end-of-stream marker.
+            Err(SymphoniaError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                break;
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        if packet.track_id != track_id {
+            continue;
+        }
+        let buf = match decoder.decode(&packet) {
+            Ok(buf) => buf,
+            // A damaged packet: skip it, keep the rest.
+            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        let (_, _, limit) = match format_info {
+            Some(info) => info,
+            None => {
+                let spec = buf.spec();
+                let channels = u16::try_from(spec.channels().count())
+                    .ok()
+                    .and_then(NonZero::new)
+                    .ok_or("bad channel count")?;
+                let rate = NonZero::new(spec.rate()).ok_or("bad sample rate")?;
+                let secs = usize::try_from(MAX_PREVIEW.as_secs()).unwrap_or(usize::MAX);
+                let limit = secs * rate.get() as usize * usize::from(channels.get());
+                *format_info.insert((channels, rate, limit))
+            }
+        };
+        let start = samples.len();
+        samples.resize(start + buf.samples_interleaved(), 0.0);
+        buf.copy_to_slice_interleaved(&mut samples[start..]);
+        if samples.len() >= limit {
+            samples.truncate(limit);
+            break;
+        }
+    }
+
+    let (channels, rate, _) = format_info.ok_or("the file has no audio")?;
+    // Keep whole frames only.
+    samples.truncate(samples.len() - samples.len() % usize::from(channels.get()));
+    Ok(Clip::new(samples, channels, rate))
+}
+
+/// Peak level of interleaved `samples` in `buckets` equal slices of time.
+pub fn peaks(samples: &[f32], channels: usize, buckets: usize) -> Vec<f32> {
+    let frames = samples.len() / channels.max(1);
+    if frames == 0 || buckets == 0 {
+        return Vec::new();
+    }
+    let buckets = buckets.min(frames);
+    (0..buckets)
+        .map(|b| {
+            let from = b * frames / buckets * channels;
+            let to = (b + 1) * frames / buckets * channels;
+            samples[from..to]
+                .iter()
+                .fold(0.0_f32, |peak, &s| peak.max(s.abs()))
+                .min(1.0)
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Background decoding
+
+/// Decodes on a worker thread. Only the newest request matters: when the
+/// user arrows through a list, stale requests are skipped, not decoded.
+pub struct Loader {
+    tx: Sender<(u64, PathBuf)>,
+    rx: Receiver<(u64, Result<Arc<Clip>, String>)>,
+    latest: u64,
+}
+
+impl Loader {
+    pub fn new(wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
+        let (req_tx, req_rx) = mpsc::channel::<(u64, PathBuf)>();
+        let (res_tx, res_rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("cratedig-decode".into())
+            .spawn(move || {
+                while let Ok(mut req) = req_rx.recv() {
+                    loop {
+                        match req_rx.try_recv() {
+                            Ok(newer) => req = newer,
+                            Err(TryRecvError::Empty) => break,
+                            Err(TryRecvError::Disconnected) => return,
+                        }
+                    }
+                    let (id, path) = req;
+                    if res_tx.send((id, decode(&path).map(Arc::new))).is_err() {
+                        return;
+                    }
+                    wake();
+                }
+            })?;
+        Ok(Self {
+            tx: req_tx,
+            rx: res_rx,
+            latest: 0,
+        })
+    }
+
+    /// Asks for `path` to be decoded; returns the request id.
+    pub fn request(&mut self, path: PathBuf) -> u64 {
+        self.latest += 1;
+        // If the worker is gone, `poll` reports nothing and previews just
+        // don't play; nothing else to do here.
+        let _ = self.tx.send((self.latest, path));
+        self.latest
+    }
+
+    /// The result of the newest request, once it is ready.
+    pub fn poll(&self) -> Option<(u64, Result<Arc<Clip>, String>)> {
+        std::iter::from_fn(|| self.rx.try_recv().ok())
+            .filter(|(id, _)| *id == self.latest)
+            .last()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Playback
+
+struct Output {
+    sink: rodio::MixerDeviceSink,
+    player: Option<rodio::Player>,
+}
+
+/// Plays one clip at a time.
+pub struct Preview {
+    output: Option<Output>,
+    last_active: Instant,
+}
+
+impl Default for Preview {
+    fn default() -> Self {
+        Self {
+            output: None,
+            last_active: Instant::now(),
+        }
+    }
+}
+
+impl Preview {
+    pub fn play(&mut self, clip: &Clip) -> Result<(), String> {
+        let output = match &mut self.output {
+            Some(o) => o,
+            None => {
+                let mut sink = rodio::DeviceSinkBuilder::open_default_sink()
+                    .map_err(|e| format!("no audio output: {e}"))?;
+                sink.log_on_drop(false);
+                self.output.insert(Output { sink, player: None })
+            }
+        };
+        // A fresh player per preview: dropping the old one stops it at once.
+        let player = rodio::Player::connect_new(output.sink.mixer());
+        player.append(clip.source.clone());
+        output.player = Some(player);
+        self.last_active = Instant::now();
+        Ok(())
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(o) = &mut self.output {
+            o.player = None;
+        }
+        self.last_active = Instant::now();
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.output
+            .as_ref()
+            .and_then(|o| o.player.as_ref())
+            .is_some_and(|p| !p.empty())
+    }
+
+    pub fn position(&self) -> Option<Duration> {
+        let player = self.output.as_ref()?.player.as_ref()?;
+        (!player.empty()).then(|| player.get_pos())
+    }
+
+    /// Closes the audio device once nothing has played for a while.
+    /// Returns how long until it should be checked again, if the device is open.
+    pub fn release_if_idle(&mut self) -> Option<Duration> {
+        self.output.as_ref()?;
+        if self.is_playing() {
+            self.last_active = Instant::now();
+            return Some(DEVICE_IDLE);
+        }
+        let idle = self.last_active.elapsed();
+        if idle >= DEVICE_IDLE {
+            self.output = None;
+            None
+        } else {
+            Some(DEVICE_IDLE.saturating_sub(idle))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peaks_of_stereo() {
+        // 4 frames, 2 channels.
+        let s = [0.1, -0.2, 0.5, 0.0, -0.9, 0.3, 0.2, 0.2];
+        assert_eq!(peaks(&s, 2, 2), vec![0.5, 0.9]);
+        // More buckets than frames: one bucket per frame.
+        assert_eq!(peaks(&s, 2, 100).len(), 4);
+        assert!(peaks(&[], 2, 10).is_empty());
+    }
+
+    fn write_wav(path: &Path, rate: u32, channels: u16, frames: &[i16]) {
+        let data_len = u32::try_from(frames.len() * 2).unwrap();
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data_len).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16_u32.to_le_bytes());
+        b.extend_from_slice(&1_u16.to_le_bytes());
+        b.extend_from_slice(&channels.to_le_bytes());
+        b.extend_from_slice(&rate.to_le_bytes());
+        b.extend_from_slice(&(rate * u32::from(channels) * 2).to_le_bytes());
+        b.extend_from_slice(&(channels * 2).to_le_bytes());
+        b.extend_from_slice(&16_u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data_len.to_le_bytes());
+        for s in frames {
+            b.extend_from_slice(&s.to_le_bytes());
+        }
+        std::fs::write(path, b).unwrap();
+    }
+
+    #[test]
+    fn decodes_wav() {
+        let path = std::env::temp_dir().join(format!("cratedig-decode-{}.wav", std::process::id()));
+        let samples: Vec<i16> = (0..8000)
+            .map(|i| if i % 2 == 0 { 16384 } else { -16384 })
+            .collect();
+        write_wav(&path, 8000, 2, &samples);
+        let clip = decode(&path).unwrap();
+        assert_eq!(clip.duration, Duration::from_millis(500));
+        assert!(!clip.peaks.is_empty());
+        let peak = clip.peaks[0];
+        assert!((peak - 0.5).abs() < 0.01, "{peak}");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn decode_errors_are_messages() {
+        assert!(decode(Path::new("/definitely/not/here.wav")).is_err());
+        let path = std::env::temp_dir().join(format!("cratedig-bad-{}.wav", std::process::id()));
+        std::fs::write(&path, b"not audio at all").unwrap();
+        assert!(decode(&path).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn loader_returns_newest_only() {
+        let mut loader = Loader::new(|| {}).unwrap();
+        loader.request("/nope/1.wav".into());
+        let last = loader.request("/nope/2.wav".into());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let got = loop {
+            if let Some(r) = loader.poll() {
+                break r;
+            }
+            assert!(Instant::now() < deadline, "loader timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(got.0, last);
+        assert!(got.1.is_err());
+    }
+}

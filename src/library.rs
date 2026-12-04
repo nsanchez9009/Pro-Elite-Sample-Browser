@@ -1,0 +1,661 @@
+//! The in-memory sample index: every file, its folder tree and its tags.
+//!
+//! Built for size and speed at ~150k files: all paths live in one string
+//! arena, samples are sorted so that every folder's contents form one
+//! contiguous range, and name order is precomputed so sorting search results
+//! is a cheap integer sort.
+
+use std::cmp::Ordering;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use crate::labels::Label;
+use crate::naming::{self, Group, Kind, Tags};
+
+pub type SampleId = u32;
+pub type FolderId = u32;
+
+/// One audio file found by a scan, before it goes into a [`Library`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Entry {
+    /// Index into the library's roots.
+    pub root: u16,
+    /// Path relative to the root, `/`-separated.
+    pub rel_path: String,
+    pub size: u64,
+    /// Modification time, seconds since the Unix epoch.
+    pub mtime: u64,
+}
+
+#[derive(Clone, Debug)]
+struct Sample {
+    root: u16,
+    /// Byte range of the relative path in `Library::paths`.
+    path: Range<u32>,
+    /// Where the file name starts, as an offset into `Library::paths`.
+    name_start: u32,
+    /// Start of the lowercased file name in `Library::names_lower`.
+    lower_start: u32,
+    size: u64,
+    tags: Tags,
+}
+
+#[derive(Clone, Debug)]
+pub struct Folder {
+    pub name: String,
+    pub parent: Option<FolderId>,
+    pub children: Vec<FolderId>,
+    /// Every sample in this folder and below it.
+    pub samples: Range<SampleId>,
+}
+
+/// What the sidebar asked to see.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scope {
+    #[default]
+    All,
+    Group(Group),
+    Kind(Kind),
+    Folder(FolderId),
+    Label(Label),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SortKey {
+    #[default]
+    Name,
+    Size,
+}
+
+#[derive(Debug, Default)]
+pub struct Library {
+    roots: Vec<PathBuf>,
+    /// Whether each root was reachable when it was last scanned.
+    online: Vec<bool>,
+    paths: String,
+    names_lower: String,
+    samples: Vec<Sample>,
+    folders: Vec<Folder>,
+    root_folders: Vec<FolderId>,
+    /// `name_rank[id]` = position of sample `id` in file-name order.
+    name_rank: Vec<u32>,
+    labels: Vec<Option<Label>>,
+    group_counts: [u32; Group::ALL.len()],
+    kind_counts: [u32; 3],
+}
+
+impl Library {
+    /// Builds the index. `entries` may be in any order; `online[i]` says
+    /// whether `roots[i]` could be read.
+    pub fn build(roots: Vec<PathBuf>, online: Vec<bool>, mut entries: Vec<Entry>) -> Self {
+        debug_assert_eq!(roots.len(), online.len());
+        entries.retain(|e| usize::from(e.root) < roots.len());
+        entries.sort_unstable_by(|a, b| {
+            a.root
+                .cmp(&b.root)
+                .then_with(|| cmp_paths(&a.rel_path, &b.rel_path))
+        });
+        entries.dedup_by(|a, b| a.root == b.root && a.rel_path == b.rel_path);
+
+        let total_bytes: usize = entries.iter().map(|e| e.rel_path.len()).sum();
+        let mut lib = Self {
+            paths: String::with_capacity(total_bytes),
+            names_lower: String::with_capacity(total_bytes / 2),
+            samples: Vec::with_capacity(entries.len()),
+            ..Self::default()
+        };
+
+        for e in &entries {
+            let start = arena_offset(&lib.paths);
+            lib.paths.push_str(&e.rel_path);
+            let name_off = e.rel_path.rfind('/').map_or(0, |i| i + 1);
+            let name = &e.rel_path[name_off..];
+            let lower_start = arena_offset(&lib.names_lower);
+            lib.names_lower
+                .extend(name.chars().map(|c| c.to_ascii_lowercase()));
+
+            let tags = naming::tags_for(&e.rel_path);
+            if let Some(cat) = tags.category {
+                lib.group_counts[group_index(cat.group())] += 1;
+            }
+            lib.kind_counts[kind_index(tags.kind)] += 1;
+
+            lib.samples.push(Sample {
+                root: e.root,
+                path: start..arena_offset(&lib.paths),
+                name_start: start + to_u32(name_off),
+                lower_start,
+                size: e.size,
+                tags,
+            });
+        }
+
+        lib.build_folders(&roots);
+        lib.build_name_rank();
+        lib.labels = vec![None; lib.samples.len()];
+        lib.roots = roots;
+        lib.online = online;
+        lib
+    }
+
+    fn build_folders(&mut self, roots: &[PathBuf]) {
+        self.root_folders = roots
+            .iter()
+            .map(|root| {
+                let id = to_u32(self.folders.len());
+                self.folders.push(Folder {
+                    name: display_name(root),
+                    parent: None,
+                    children: Vec::new(),
+                    samples: 0..0,
+                });
+                id
+            })
+            .collect();
+
+        // `stack[0]` is the current root folder, `stack[k]` the folder at depth k.
+        let mut stack: Vec<FolderId> = Vec::new();
+        let mut current_root = None;
+        for i in 0..self.samples.len() {
+            let id = to_u32(i);
+            let root = self.samples[i].root;
+            if current_root != Some(root) {
+                current_root = Some(root);
+                let root_folder = self.root_folders[usize::from(root)];
+                self.folders[root_folder as usize].samples = id..id;
+                stack.clear();
+                stack.push(root_folder);
+            }
+
+            let rel = self.rel_path(id);
+            let dirs: Vec<&str> = match rel.rfind('/') {
+                Some(end) => rel[..end].split('/').collect(),
+                None => Vec::new(),
+            };
+            let common = stack[1..]
+                .iter()
+                .zip(&dirs)
+                .take_while(|(f, d)| self.folders[**f as usize].name == **d)
+                .count();
+            stack.truncate(1 + common);
+            let new_dirs: Vec<String> = dirs[common..].iter().map(|d| (*d).to_owned()).collect();
+            for name in new_dirs {
+                let parent = *stack.last().expect("stack always holds the root folder");
+                let fid = to_u32(self.folders.len());
+                self.folders.push(Folder {
+                    name,
+                    parent: Some(parent),
+                    children: Vec::new(),
+                    samples: id..id,
+                });
+                self.folders[parent as usize].children.push(fid);
+                stack.push(fid);
+            }
+            for &f in &stack {
+                self.folders[f as usize].samples.end = id + 1;
+            }
+        }
+    }
+
+    fn build_name_rank(&mut self) {
+        let mut order: Vec<SampleId> = (0..to_u32(self.samples.len())).collect();
+        order.sort_unstable_by(|&a, &b| {
+            self.name_lower(a)
+                .cmp(self.name_lower(b))
+                .then_with(|| self.file_name(a).cmp(self.file_name(b)))
+                .then_with(|| a.cmp(&b))
+        });
+        self.name_rank = vec![0; order.len()];
+        for (rank, &id) in order.iter().enumerate() {
+            self.name_rank[id as usize] = to_u32(rank);
+        }
+    }
+
+    // ---- queries -------------------------------------------------------------
+
+    /// Fills `out` with the samples in `scope` whose file name contains every
+    /// word of `search` (ASCII case-insensitive), in name order.
+    pub fn query(&self, scope: Scope, search: &str, out: &mut Vec<SampleId>) {
+        out.clear();
+        let words: Vec<String> = search.split_whitespace().map(str::to_ascii_lowercase).collect();
+        let range = match scope {
+            Scope::Folder(f) => self.folders.get(f as usize).map_or(0..0, |f| f.samples.clone()),
+            _ => 0..to_u32(self.samples.len()),
+        };
+        out.extend(range.filter(|&id| {
+            let s = &self.samples[id as usize];
+            let in_scope = match scope {
+                Scope::All | Scope::Folder(_) => true,
+                Scope::Group(g) => s.tags.category.is_some_and(|c| c.group() == g),
+                Scope::Kind(k) => s.tags.kind == k,
+                Scope::Label(l) => self.labels[id as usize] == Some(l),
+            };
+            in_scope && {
+                let name = self.name_lower(id);
+                words.iter().all(|w| name.contains(w.as_str()))
+            }
+        }));
+        self.sort(out, SortKey::Name, true);
+    }
+
+    pub fn sort(&self, ids: &mut [SampleId], key: SortKey, ascending: bool) {
+        match key {
+            SortKey::Name => ids.sort_unstable_by_key(|&id| self.name_rank[id as usize]),
+            SortKey::Size => {
+                ids.sort_unstable_by_key(|&id| (self.samples[id as usize].size, self.name_rank[id as usize]))
+            }
+        }
+        if !ascending {
+            ids.reverse();
+        }
+    }
+
+    // ---- accessors -----------------------------------------------------------
+
+    pub fn len(&self) -> usize {
+        self.samples.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty()
+    }
+
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+
+    pub fn is_online(&self, root: usize) -> bool {
+        self.online.get(root).copied().unwrap_or(false)
+    }
+
+    pub fn root_folder(&self, root: usize) -> FolderId {
+        self.root_folders[root]
+    }
+
+    pub fn folder(&self, id: FolderId) -> &Folder {
+        &self.folders[id as usize]
+    }
+
+    pub fn rel_path(&self, id: SampleId) -> &str {
+        let p = &self.samples[id as usize].path;
+        &self.paths[p.start as usize..p.end as usize]
+    }
+
+    pub fn file_name(&self, id: SampleId) -> &str {
+        let s = &self.samples[id as usize];
+        &self.paths[s.name_start as usize..s.path.end as usize]
+    }
+
+    fn name_lower(&self, id: SampleId) -> &str {
+        let s = &self.samples[id as usize];
+        let len = s.path.end - s.name_start;
+        &self.names_lower[s.lower_start as usize..(s.lower_start + len) as usize]
+    }
+
+    pub fn abs_path(&self, id: SampleId) -> PathBuf {
+        let s = &self.samples[id as usize];
+        let mut p = self.roots[usize::from(s.root)].clone();
+        p.extend(self.rel_path(id).split('/'));
+        p
+    }
+
+    pub fn size(&self, id: SampleId) -> u64 {
+        self.samples[id as usize].size
+    }
+
+    pub fn tags(&self, id: SampleId) -> Tags {
+        self.samples[id as usize].tags
+    }
+
+    pub fn label(&self, id: SampleId) -> Option<Label> {
+        self.labels[id as usize]
+    }
+
+    pub fn set_label(&mut self, id: SampleId, label: Option<Label>) {
+        self.labels[id as usize] = label;
+    }
+
+    pub fn label_count(&self, label: Label) -> usize {
+        self.labels.iter().filter(|l| **l == Some(label)).count()
+    }
+
+    pub fn group_count(&self, group: Group) -> u32 {
+        self.group_counts[group_index(group)]
+    }
+
+    pub fn kind_count(&self, kind: Kind) -> u32 {
+        self.kind_counts[kind_index(kind)]
+    }
+
+    /// The root a folder belongs to and the folder names leading to it, so a
+    /// folder can be found again in a rebuilt library.
+    pub fn folder_trail(&self, id: FolderId) -> (usize, Vec<String>) {
+        let mut names = Vec::new();
+        let mut cur = id;
+        while let Some(parent) = self.folders[cur as usize].parent {
+            names.push(self.folders[cur as usize].name.clone());
+            cur = parent;
+        }
+        names.reverse();
+        let root = self
+            .root_folders
+            .iter()
+            .position(|&r| r == cur)
+            .expect("every folder chain ends at a root");
+        (root, names)
+    }
+
+    pub fn folder_at(&self, root: usize, trail: &[String]) -> Option<FolderId> {
+        let mut cur = *self.root_folders.get(root)?;
+        for name in trail {
+            cur = *self.folders[cur as usize]
+                .children
+                .iter()
+                .find(|&&c| self.folders[c as usize].name == *name)?;
+        }
+        Some(cur)
+    }
+
+    /// Finds the sample at `abs`, if it is in the library.
+    pub fn find(&self, abs: &Path) -> Option<SampleId> {
+        let (root, rel) = self
+            .roots
+            .iter()
+            .enumerate()
+            .find_map(|(i, r)| Some((i, abs.strip_prefix(r).ok()?)))?;
+        let rel: Vec<&str> = rel.iter().map(|c| c.to_str()).collect::<Option<_>>()?;
+        let rel = rel.join("/");
+        let root = u16::try_from(root).ok()?;
+        self.samples
+            .binary_search_by(|s| {
+                s.root
+                    .cmp(&root)
+                    .then_with(|| cmp_paths(&self.paths[s.path.start as usize..s.path.end as usize], &rel))
+            })
+            .ok()
+            .map(to_u32)
+    }
+}
+
+/// Orders paths folder by folder, case-insensitively, falling back to exact
+/// order for names that differ only in case. Comparing whole components (not
+/// raw strings) keeps every folder's contents contiguous.
+pub fn cmp_paths(a: &str, b: &str) -> Ordering {
+    let mut ia = a.split('/');
+    let mut ib = b.split('/');
+    loop {
+        match (ia.next(), ib.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => {
+                let ord = ascii_lower(x).cmp(ascii_lower(y)).then_with(|| x.cmp(y));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+        }
+    }
+}
+
+fn ascii_lower(s: &str) -> impl Iterator<Item = u8> + '_ {
+    s.bytes().map(|b| b.to_ascii_lowercase())
+}
+
+/// The name a root gets in the sidebar: its last path component.
+pub fn display_name(root: &Path) -> String {
+    root.file_name().map_or_else(
+        || root.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+const fn group_index(g: Group) -> usize {
+    g as usize
+}
+
+const fn kind_index(k: Kind) -> usize {
+    k as usize
+}
+
+fn arena_offset(s: &str) -> u32 {
+    to_u32(s.len())
+}
+
+/// Indexes are u32 to keep the index small; 4 GiB of paths is far beyond any
+/// real sample library.
+fn to_u32(n: usize) -> u32 {
+    u32::try_from(n).expect("library exceeds 4 GiB of paths")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(root: u16, rel: &str, size: u64) -> Entry {
+        Entry {
+            root,
+            rel_path: rel.to_owned(),
+            size,
+            mtime: 0,
+        }
+    }
+
+    fn sample_lib() -> Library {
+        let entries = vec![
+            entry(0, "Pack B/Snares/Snare 2.wav", 300),
+            entry(0, "Pack A/Kicks/kick 1.wav", 100),
+            entry(0, "Pack A/Kicks/Kick 2.wav", 200),
+            entry(0, "Pack A/Loops/Synth Loop 124bpm.wav", 900),
+            entry(0, "Pack A Extra/Clap.wav", 50),
+            entry(0, "top.wav", 10),
+            entry(1, "Vocals/Vox Am.wav", 400),
+        ];
+        Library::build(
+            vec!["/lib/one".into(), "/lib/two".into()],
+            vec![true, true],
+            entries,
+        )
+    }
+
+    fn names(lib: &Library, ids: &[SampleId]) -> Vec<String> {
+        ids.iter().map(|&id| lib.file_name(id).to_owned()).collect()
+    }
+
+    #[test]
+    fn folders_are_contiguous_ranges() {
+        let lib = sample_lib();
+        let root = lib.folder(lib.root_folder(0));
+        assert_eq!(root.name, "one");
+        assert_eq!(root.samples, 0..6);
+        let child_names: Vec<&str> = root
+            .children
+            .iter()
+            .map(|&c| lib.folder(c).name.as_str())
+            .collect();
+        assert_eq!(child_names, ["Pack A", "Pack A Extra", "Pack B"]);
+
+        let pack_a = lib.folder(root.children[0]);
+        let mut ids: Vec<SampleId> = pack_a.samples.clone().collect();
+        lib.sort(&mut ids, SortKey::Name, true);
+        assert_eq!(
+            names(&lib, &ids),
+            ["kick 1.wav", "Kick 2.wav", "Synth Loop 124bpm.wav"]
+        );
+
+        let two = lib.folder(lib.root_folder(1));
+        assert_eq!(two.samples, 6..7);
+        assert_eq!(lib.folder(two.children[0]).name, "Vocals");
+    }
+
+    #[test]
+    fn query_by_scope_and_words() {
+        let lib = sample_lib();
+        let mut out = Vec::new();
+
+        lib.query(Scope::All, "KICK", &mut out);
+        assert_eq!(names(&lib, &out), ["kick 1.wav", "Kick 2.wav"]);
+
+        lib.query(Scope::All, "loop 124", &mut out);
+        assert_eq!(names(&lib, &out), ["Synth Loop 124bpm.wav"]);
+
+        lib.query(Scope::Group(Group::Drums), "", &mut out);
+        assert_eq!(
+            names(&lib, &out),
+            ["Clap.wav", "kick 1.wav", "Kick 2.wav", "Snare 2.wav"]
+        );
+
+        lib.query(Scope::Kind(Kind::Loop), "", &mut out);
+        assert_eq!(names(&lib, &out), ["Synth Loop 124bpm.wav"]);
+
+        let pack_b = lib.folder(lib.root_folder(0)).children[2];
+        lib.query(Scope::Folder(pack_b), "", &mut out);
+        assert_eq!(names(&lib, &out), ["Snare 2.wav"]);
+
+        lib.query(Scope::All, "nothing matches", &mut out);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn labels_scope() {
+        let mut lib = sample_lib();
+        let id = lib.find(Path::new("/lib/two/Vocals/Vox Am.wav")).unwrap();
+        lib.set_label(id, Some(Label::Green));
+        let mut out = Vec::new();
+        lib.query(Scope::Label(Label::Green), "", &mut out);
+        assert_eq!(out, [id]);
+        assert_eq!(lib.label_count(Label::Green), 1);
+    }
+
+    #[test]
+    fn sort_by_size() {
+        let lib = sample_lib();
+        let mut ids: Vec<SampleId> = (0..to_u32(lib.len())).collect();
+        lib.sort(&mut ids, SortKey::Size, false);
+        let sizes: Vec<u64> = ids.iter().map(|&id| lib.size(id)).collect();
+        assert_eq!(sizes, [900, 400, 300, 200, 100, 50, 10]);
+    }
+
+    #[test]
+    fn paths_round_trip() {
+        let lib = sample_lib();
+        for id in 0..to_u32(lib.len()) {
+            assert_eq!(lib.find(&lib.abs_path(id)), Some(id));
+        }
+        assert_eq!(lib.find(Path::new("/elsewhere/x.wav")), None);
+    }
+
+    #[test]
+    fn folder_trails_round_trip() {
+        let lib = sample_lib();
+        for id in 0..to_u32(lib.folders.len()) {
+            let (root, trail) = lib.folder_trail(id);
+            assert_eq!(lib.folder_at(root, &trail), Some(id));
+        }
+        assert_eq!(lib.folder_at(0, &["Nope".to_owned()]), None);
+    }
+
+    #[test]
+    fn counts() {
+        let lib = sample_lib();
+        assert_eq!(lib.group_count(Group::Drums), 4);
+        assert_eq!(lib.group_count(Group::Vocals), 1);
+        assert_eq!(lib.kind_count(Kind::Loop), 1);
+    }
+
+    #[test]
+    fn case_only_differences_stay_contiguous() {
+        let entries = vec![
+            entry(0, "kicks/a.wav", 1),
+            entry(0, "Kicks/b.wav", 1),
+            entry(0, "kicks/c.wav", 1),
+        ];
+        let lib = Library::build(vec!["/r".into()], vec![true], entries);
+        let root = lib.folder(lib.root_folder(0));
+        assert_eq!(root.children.len(), 2);
+        let total: u32 = root
+            .children
+            .iter()
+            .map(|&c| lib.folder(c).samples.len() as u32)
+            .sum();
+        assert_eq!(total, 3);
+    }
+
+    #[test]
+    fn empty_library() {
+        let lib = Library::build(vec!["/r".into()], vec![false], Vec::new());
+        let mut out = vec![1, 2];
+        lib.query(Scope::All, "", &mut out);
+        assert!(out.is_empty());
+        assert!(!lib.is_online(0));
+        assert_eq!(lib.folder(lib.root_folder(0)).samples, 0..0);
+    }
+}
+
+/// `cargo test --release -- --ignored --nocapture` prints timings for a
+/// library the size of a big real one.
+#[cfg(test)]
+mod perf {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    #[ignore = "timing report, run on demand"]
+    fn large_library() {
+        let words = [
+            "Kick",
+            "Snare",
+            "Hat",
+            "Clap",
+            "Synth Loop",
+            "Bass",
+            "Vox",
+            "Riser",
+            "Perc",
+            "Pad",
+        ];
+        let entries: Vec<Entry> = (0..155_000_u32)
+            .map(|i| Entry {
+                root: 0,
+                rel_path: format!(
+                    "Pack {:03}/{} Folder {}/MICK_{}_{:05}_{}bpm.wav",
+                    i % 400,
+                    words[(i % 10) as usize],
+                    i % 7,
+                    words[(i / 10 % 10) as usize],
+                    i,
+                    90 + i % 60
+                ),
+                size: u64::from(i) * 37 % 900_000,
+                mtime: 0,
+            })
+            .collect();
+
+        let t = Instant::now();
+        let lib = Library::build(vec!["/lib".into()], vec![true], entries);
+        println!(
+            "build: {:?} ({} samples, {} folders)",
+            t.elapsed(),
+            lib.len(),
+            lib.folders.len()
+        );
+
+        let mut out = Vec::new();
+        for q in ["", "snare", "kick 120", "zzz"] {
+            let t = Instant::now();
+            lib.query(Scope::All, q, &mut out);
+            println!("query {q:?}: {:?} -> {}", t.elapsed(), out.len());
+        }
+        let t = Instant::now();
+        lib.sort(&mut out, SortKey::Size, false);
+        lib.query(Scope::All, "", &mut out);
+        lib.sort(&mut out, SortKey::Size, true);
+        println!("sort all by size: {:?}", t.elapsed());
+        let bytes = lib.paths.len()
+            + lib.names_lower.len()
+            + lib.samples.len() * std::mem::size_of::<Sample>()
+            + lib.name_rank.len() * 4
+            + lib.labels.len();
+        println!("approx index memory: {:.1} MB", bytes as f64 / 1e6);
+    }
+}
