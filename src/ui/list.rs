@@ -1,6 +1,7 @@
 //! Tag chips, column header and the sample rows.
 
 use super::*;
+use crate::library::naming::{Key as MusicKey, Mode};
 
 impl App {
     pub(super) fn file_list(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -104,6 +105,7 @@ impl App {
                     actions.push(Action::TagFilter(next));
                 }
             }
+            self.key_chip(ui, actions);
             ui.add_space(6.0);
             for c in Category::ALL {
                 let (on, n) = (filter.has(c), counts.category(c));
@@ -127,6 +129,72 @@ impl App {
                 actions.push(Action::TagFilter(TagFilter::default()));
             }
         });
+    }
+
+    /// "Key", or the picked key; opens a picker of all 24 keys.
+    fn key_chip(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let filter = self.tag_filter;
+        let n = self.tag_counts.key();
+        // Hidden when nothing here has a key, unless one is picked, so a
+        // picked key can always be changed or cleared.
+        if n == 0 && filter.key.is_none() {
+            return;
+        }
+        let text = filter.key.map_or_else(|| "Key".to_owned(), |k| k.to_string());
+        let resp = tag_chip(ui, &text, n, filter.key.is_some(), Sense::click());
+        egui::Popup::menu(&resp)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                let mut pick = |key: Option<MusicKey>| {
+                    let mut next = filter;
+                    next.key = key;
+                    actions.push(Action::TagFilter(next));
+                };
+                ui.spacing_mut().item_spacing = Vec2::new(3.0, 4.0);
+                let mut picked = false;
+                if tag_chip(ui, "Any key", 0, filter.key.is_none(), Sense::click()).clicked() {
+                    pick(None);
+                    picked = true;
+                }
+                // Narrow windows get two rows of six notes per mode.
+                let per_row = if ui.ctx().content_rect().width() < 400.0 {
+                    6
+                } else {
+                    12
+                };
+                for mode in [Mode::Minor, Mode::Major] {
+                    for first in (0..12).step_by(per_row) {
+                        ui.horizontal(|ui| {
+                            let label = match (first, mode) {
+                                (0, Mode::Minor) => "minor",
+                                (0, _) => "major",
+                                _ => "",
+                            };
+                            ui.add_sized(
+                                Vec2::new(36.0, 16.0),
+                                egui::Label::new(
+                                    egui::RichText::new(label).size(11.0).color(theme::pal().dim),
+                                ),
+                            );
+                            for pitch in first..first + per_row as u8 {
+                                let key = MusicKey { pitch, mode };
+                                let name = MusicKey {
+                                    pitch,
+                                    mode: Mode::Unspecified,
+                                }
+                                .to_string();
+                                if tag_chip(ui, &name, 0, filter.key == Some(key), Sense::click()).clicked() {
+                                    pick(Some(key));
+                                    picked = true;
+                                }
+                            }
+                        });
+                    }
+                }
+                if picked {
+                    ui.close();
+                }
+            });
     }
 
     pub(super) fn list_header(&self, ui: &mut Ui, actions: &mut Vec<Action>) {

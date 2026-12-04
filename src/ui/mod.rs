@@ -446,6 +446,8 @@ impl App {
                 self.visible_dirty = true;
             }
             Action::TagFilter(filter) => {
+                (self.sort, self.ascending) =
+                    sort_after_filter(self.tag_filter, filter, (self.sort, self.ascending));
                 self.tag_filter = filter;
                 self.visible_dirty = true;
             }
@@ -716,6 +718,16 @@ fn is_slim(width: f32) -> bool {
 }
 
 /// How the window sits among other apps' windows.
+/// The order after the tag filter changes: picking a key lists the surest
+/// matches first; clearing it goes back to names if still surest-first.
+fn sort_after_filter(old: TagFilter, new: TagFilter, sort: (SortKey, bool)) -> (SortKey, bool) {
+    match (old.key, new.key) {
+        (None, Some(_)) => (SortKey::Sure, true),
+        (Some(_), None) if sort.0 == SortKey::Sure => (SortKey::Name, true),
+        _ => sort,
+    }
+}
+
 fn window_level(pin: bool) -> egui::WindowLevel {
     if pin {
         egui::WindowLevel::AlwaysOnTop
@@ -731,6 +743,51 @@ fn search_id() -> Id {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picking_a_key_sorts_surest_first() {
+        use crate::library::naming::{Key, Mode};
+        let none = TagFilter::default();
+        let with_key = |pitch, mode| {
+            let mut f = none;
+            f.key = Some(Key { pitch, mode });
+            f
+        };
+        let (am, c) = (with_key(9, Mode::Minor), with_key(0, Mode::Major));
+        assert_eq!(
+            sort_after_filter(none, am, (SortKey::Name, true)),
+            (SortKey::Sure, true)
+        );
+        assert_eq!(
+            sort_after_filter(none, am, (SortKey::Size, false)),
+            (SortKey::Sure, true)
+        );
+        // Another key keeps whatever order the user chose since.
+        assert_eq!(
+            sort_after_filter(am, c, (SortKey::Size, false)),
+            (SortKey::Size, false)
+        );
+        assert_eq!(
+            sort_after_filter(am, c, (SortKey::Sure, true)),
+            (SortKey::Sure, true)
+        );
+        // Clearing the key leaves surest-first for names.
+        assert_eq!(
+            sort_after_filter(am, none, (SortKey::Sure, true)),
+            (SortKey::Name, true)
+        );
+        assert_eq!(
+            sort_after_filter(am, none, (SortKey::Size, false)),
+            (SortKey::Size, false)
+        );
+        // Other chips don't touch the order.
+        let mut loops = none;
+        loops.kind = Some(Kind::Loop);
+        assert_eq!(
+            sort_after_filter(none, loops, (SortKey::Size, false)),
+            (SortKey::Size, false)
+        );
+    }
 
     #[test]
     fn window_level_follows_pin() {
