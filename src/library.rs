@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::labels::Label;
-use crate::naming::{self, Category, Group, Kind, Tags};
+use crate::naming::{self, Category, CategorySet, Group, Kind, Tags};
 
 pub type SampleId = u32;
 pub type FolderId = u32;
@@ -64,33 +64,37 @@ pub enum Scope {
 /// Chosen categories combine with "or"; the kind must match as well.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TagFilter {
-    /// Bit `c as usize` is set when category `c` is chosen. None set = any.
-    categories: u32,
+    /// The chosen categories; none chosen = any.
+    categories: CategorySet,
     pub kind: Option<Kind>,
 }
 
 impl TagFilter {
     pub const fn is_empty(self) -> bool {
-        self.categories == 0 && self.kind.is_none()
+        self.categories.is_empty() && self.kind.is_none()
     }
 
     pub const fn has(self, c: Category) -> bool {
-        self.categories & category_bit(c) != 0
+        self.categories.contains(c)
     }
 
     /// Adds or removes one category, keeping the others.
     pub const fn toggle(&mut self, c: Category) {
-        self.categories ^= category_bit(c);
+        self.categories.toggle(c);
     }
 
     /// Chooses only `c`, or nothing if `c` was already the only choice.
-    pub const fn only(&mut self, c: Category) {
-        let bit = category_bit(c);
-        self.categories = if self.categories == bit { 0 } else { bit };
+    pub fn only(&mut self, c: Category) {
+        let one = CategorySet::only(c);
+        self.categories = if self.categories == one {
+            CategorySet::empty()
+        } else {
+            one
+        };
     }
 
     fn category_ok(self, tags: Tags) -> bool {
-        self.categories == 0 || tags.category.is_some_and(|c| self.has(c))
+        self.categories.is_empty() || self.categories.intersects(tags.categories)
     }
 
     fn kind_ok(self, tags: Tags) -> bool {
@@ -170,10 +174,7 @@ impl Library {
                 .extend(name.chars().map(|c| c.to_ascii_lowercase()));
 
             let tags = naming::tags_for(&e.rel_path);
-            if let Some(cat) = tags.category {
-                lib.group_counts[group_index(cat.group())] += 1;
-            }
-            lib.kind_counts[kind_index(tags.kind)] += 1;
+            lib.count(tags, 1);
 
             lib.samples.push(Sample {
                 root: e.root,
@@ -191,6 +192,22 @@ impl Library {
         lib.roots = roots;
         lib.online = online;
         lib
+    }
+
+    /// Adds `sign` (1 or -1) for `tags` to the sidebar counts. A sample counts
+    /// once per group it touches, however many categories it has there.
+    fn count(&mut self, tags: Tags, sign: i32) {
+        let mut groups = [false; Group::ALL.len()];
+        for c in tags.categories.iter() {
+            groups[group_index(c.group())] = true;
+        }
+        for (count, hit) in self.group_counts.iter_mut().zip(groups) {
+            if hit {
+                *count = count.saturating_add_signed(sign);
+            }
+        }
+        let k = &mut self.kind_counts[kind_index(tags.kind)];
+        *k = k.saturating_add_signed(sign);
     }
 
     fn build_folders(&mut self, roots: &[PathBuf]) {
@@ -281,7 +298,7 @@ impl Library {
             let s = &self.samples[id as usize];
             let in_scope = match scope {
                 Scope::All | Scope::Folder(_) => true,
-                Scope::Group(g) => s.tags.category.is_some_and(|c| c.group() == g),
+                Scope::Group(g) => s.tags.categories.iter().any(|c| c.group() == g),
                 Scope::Kind(k) => s.tags.kind == k,
                 Scope::Label(l) => self.labels[id as usize] == Some(l),
             };
@@ -302,8 +319,10 @@ impl Library {
         ids.retain(|&id| {
             let tags = self.samples[id as usize].tags;
             let (category_ok, kind_ok) = (filter.category_ok(tags), filter.kind_ok(tags));
-            if kind_ok && let Some(c) = tags.category {
-                counts.categories[c as usize] += 1;
+            if kind_ok {
+                for c in tags.categories.iter() {
+                    counts.categories[c as usize] += 1;
+                }
             }
             if category_ok {
                 counts.kinds[kind_index(tags.kind)] += 1;
@@ -493,10 +512,6 @@ const fn kind_index(k: Kind) -> usize {
     k as usize
 }
 
-const fn category_bit(c: Category) -> u32 {
-    1 << c as u32
-}
-
 fn arena_offset(s: &str) -> u32 {
     to_u32(s.len())
 }
@@ -638,6 +653,28 @@ mod tests {
         filter.only(Category::Kick);
         filter.only(Category::Kick);
         assert!(filter.is_empty());
+    }
+
+    #[test]
+    fn a_sample_counts_under_each_of_its_categories() {
+        let lib = Library::build(
+            vec!["/r".into()],
+            vec![true],
+            vec![entry(0, "Pack/Snare Clap.wav", 1), entry(0, "Pack/Kick.wav", 1)],
+        );
+        let mut out = Vec::new();
+        for c in [Category::Snare, Category::Clap] {
+            let mut f = TagFilter::default();
+            f.only(c);
+            lib.query(Scope::All, "", &mut out);
+            lib.filter_tags(&mut out, f);
+            assert_eq!(names(&lib, &out), ["Snare Clap.wav"], "{c:?}");
+        }
+        lib.query(Scope::All, "", &mut out);
+        let counts = lib.filter_tags(&mut out, TagFilter::default());
+        assert_eq!(counts.category(Category::Snare), 1);
+        assert_eq!(counts.category(Category::Clap), 1);
+        assert_eq!(lib.group_count(Group::Drums), 2);
     }
 
     #[test]

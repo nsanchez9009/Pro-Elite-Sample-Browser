@@ -9,13 +9,73 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::OnceLock;
 
-/// What a sample sounds like, as far as the name tells us.
+/// What a sample is: from its name, its audio, or both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tags {
     pub kind: Kind,
-    pub category: Option<Category>,
-    /// Tempo in BPM, when the name states one.
+    /// The category shown first; always one of `categories`.
+    pub primary: Option<Category>,
+    /// Every category the sample is listed under.
+    pub categories: CategorySet,
     pub bpm: Option<u16>,
+    pub key: Option<Key>,
+}
+
+/// A set of categories, one bit each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CategorySet(u32);
+
+impl CategorySet {
+    pub const fn empty() -> Self {
+        Self(0)
+    }
+
+    pub const fn contains(self, c: Category) -> bool {
+        self.0 & (1 << c as u32) != 0
+    }
+
+    pub const fn insert(&mut self, c: Category) {
+        self.0 |= 1 << c as u32;
+    }
+
+    pub const fn toggle(&mut self, c: Category) {
+        self.0 ^= 1 << c as u32;
+    }
+
+    pub const fn only(c: Category) -> Self {
+        Self(1 << c as u32)
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn intersects(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    /// In `Category::ALL` order.
+    pub fn iter(self) -> impl Iterator<Item = Category> {
+        Category::ALL.into_iter().filter(move |&c| self.contains(c))
+    }
+}
+
+/// What a sample's path says, before any defaults: the raw evidence that
+/// names contribute, for combining with what the audio says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NameTags {
+    /// Categories named clearly (strong or medium words) in the file name or
+    /// the folder it is in.
+    pub near: CategorySet,
+    /// Categories named only weakly or further up the path.
+    pub far: CategorySet,
+    /// The best-scoring category overall.
+    pub best: Option<Category>,
+    /// From loop/one-shot words only; `Unknown` when the path has none.
+    pub kind: Kind,
+    pub bpm: Option<u16>,
+    /// Whether `bpm` was found in the file name itself.
+    pub bpm_in_file: bool,
     pub key: Option<Key>,
 }
 
@@ -346,19 +406,53 @@ fn depth_weight(depth: usize) -> f32 {
 // ---------------------------------------------------------------------------
 // Parsing
 
-/// Tags for a path relative to its library root, e.g. `Pack/Drums/Kick 01.wav`.
-/// Separators must be `/`.
+/// Tags for a path relative to its library root, from the name alone.
 pub fn tags_for(rel_path: &str) -> Tags {
+    names_only(&name_tags(rel_path))
+}
+
+/// Tags from name evidence alone, filling gaps with sensible defaults: a
+/// stated tempo means a loop, a single drum hit means a one-shot.
+pub fn names_only(n: &NameTags) -> Tags {
+    let mut categories = n.near;
+    if categories.is_empty()
+        && let Some(best) = n.best
+    {
+        categories.insert(best);
+    }
+    let primary = match n.best {
+        Some(b) if categories.contains(b) => Some(b),
+        _ => categories.iter().next(),
+    };
+    let kind = match n.kind {
+        Kind::Unknown if n.bpm.is_some() => Kind::Loop,
+        Kind::Unknown if primary.is_some_and(Category::is_drum_hit) => Kind::OneShot,
+        k => k,
+    };
+    Tags {
+        kind,
+        primary,
+        categories,
+        bpm: n.bpm,
+        key: n.key,
+    }
+}
+
+/// What a path relative to its library root says, e.g. `Pack/Drums/Kick 01.wav`.
+/// Separators must be `/`.
+pub fn name_tags(rel_path: &str) -> NameTags {
     let mut comps: Vec<&str> = rel_path.split('/').filter(|c| !c.is_empty()).collect();
     let Some(file) = comps.pop() else {
-        return Tags::default();
+        return NameTags::default();
     };
     let stem = file.rsplit_once('.').map_or(file, |(stem, _ext)| stem);
 
     let mut scores = [0.0_f32; 17];
+    let mut near = CategorySet::empty();
     let mut loop_score = 0.0_f32;
     let mut oneshot_score = 0.0_f32;
     let mut bpm = None;
+    let mut bpm_in_file = false;
     let mut key = None;
 
     // Walk from the file name upwards.
@@ -370,6 +464,9 @@ pub fn tags_for(rel_path: &str) -> Tags {
         for word in segments.iter().flat_map(|s| words(s)) {
             if let Some(&(cat, strength)) = category_words().get(word.as_str()) {
                 scores[usize::from(cat.to_u8())] += weight * strength;
+                if depth <= 1 && strength >= MEDIUM {
+                    near.insert(cat);
+                }
             }
             if LOOP_WORDS.contains(&word.as_str()) {
                 loop_score += weight;
@@ -388,6 +485,7 @@ pub fn tags_for(rel_path: &str) -> Tags {
 
         if bpm.is_none() {
             bpm = find_bpm(&segments);
+            bpm_in_file = bpm.is_some() && depth == 0;
         }
         // Keys are only trusted close to the file; pack names like "A Major Vibe"
         // would otherwise tag a whole pack.
@@ -396,14 +494,9 @@ pub fn tags_for(rel_path: &str) -> Tags {
         }
     }
 
-    let category = best_category(&scores);
     let kind = if loop_score > oneshot_score {
         Kind::Loop
     } else if oneshot_score > loop_score {
-        Kind::OneShot
-    } else if bpm.is_some() {
-        Kind::Loop
-    } else if category.is_some_and(Category::is_drum_hit) {
         Kind::OneShot
     } else {
         Kind::Unknown
@@ -412,12 +505,23 @@ pub fn tags_for(rel_path: &str) -> Tags {
     // A bare number like "Synth_Loop_124_Am" is a tempo only on loops.
     if bpm.is_none() && kind == Kind::Loop {
         bpm = find_bare_bpm(&segments(stem));
+        bpm_in_file = bpm.is_some();
     }
 
-    Tags {
+    let mut far = CategorySet::empty();
+    for c in Category::ALL {
+        if scores[c as usize] > 0.0 && !near.contains(c) {
+            far.insert(c);
+        }
+    }
+
+    NameTags {
+        near,
+        far,
+        best: best_category(&scores),
         kind,
-        category,
         bpm,
+        bpm_in_file,
         key,
     }
 }
@@ -615,28 +719,28 @@ mod tests {
     #[test]
     fn drum_one_shots() {
         let t = tags_for("Pack/Drums/Snares/MICK_SNARE_shocked.wav");
-        assert_eq!(t.category, Some(Category::Snare));
+        assert_eq!(t.primary, Some(Category::Snare));
         assert_eq!(t.kind, Kind::OneShot);
         assert_eq!(t.bpm, None);
 
         let t = tags_for("Pack/One Shots/KickHard01.wav");
-        assert_eq!(t.category, Some(Category::Kick));
+        assert_eq!(t.primary, Some(Category::Kick));
         assert_eq!(t.kind, Kind::OneShot);
 
-        assert_eq!(tags_for("x/Open HiHat 3.wav").category, Some(Category::HiHat));
+        assert_eq!(tags_for("x/Open HiHat 3.wav").primary, Some(Category::HiHat));
     }
 
     #[test]
     fn file_name_beats_folder() {
         let t = tags_for("Pack/Kicks/Clap_Layer_02.wav");
-        assert_eq!(t.category, Some(Category::Clap));
+        assert_eq!(t.primary, Some(Category::Clap));
     }
 
     #[test]
     fn specific_word_beats_machine_name() {
-        assert_eq!(tags_for("TR808/TR808_Snare.wav").category, Some(Category::Snare));
+        assert_eq!(tags_for("TR808/TR808_Snare.wav").primary, Some(Category::Snare));
         assert_eq!(
-            tags_for("Pack/808s/808_Long_C.wav").category,
+            tags_for("Pack/808s/808_Long_C.wav").primary,
             Some(Category::Bass808)
         );
     }
@@ -645,7 +749,7 @@ mod tests {
     fn loops_with_tempo_and_key() {
         let t = tags_for("Pack/Loops/Synth_Loop_124_Am.wav");
         assert_eq!(t.kind, Kind::Loop);
-        assert_eq!(t.category, Some(Category::Synth));
+        assert_eq!(t.primary, Some(Category::Synth));
         assert_eq!(t.bpm, Some(124));
         assert_eq!(t.key, key(9, Mode::Minor));
 
@@ -697,6 +801,64 @@ mod tests {
     fn nothing_to_go_on() {
         assert_eq!(tags_for("weird/thing.wav"), Tags::default());
         assert_eq!(tags_for(""), Tags::default());
+    }
+
+    #[test]
+    fn several_categories_from_names() {
+        let n = name_tags("Drums/Snare Clap 03.wav");
+        assert!(n.near.contains(Category::Snare) && n.near.contains(Category::Clap));
+        let t = tags_for("Drums/Snare Clap 03.wav");
+        assert!(t.categories.contains(Category::Snare) && t.categories.contains(Category::Clap));
+        assert_eq!(tags_for("Kicks/Kick 01.wav").primary, Some(Category::Kick));
+    }
+
+    #[test]
+    fn parent_folder_is_near_higher_folders_are_far() {
+        assert!(name_tags("Pack/Kicks/x.wav").near.contains(Category::Kick));
+        let n = name_tags("Kick Pack/Hits/x.wav");
+        assert!(n.far.contains(Category::Kick));
+        assert!(!n.near.contains(Category::Kick));
+        // A far category is still used when nothing nearer says anything.
+        assert!(
+            tags_for("Kick Pack/Hits/x.wav")
+                .categories
+                .contains(Category::Kick)
+        );
+    }
+
+    #[test]
+    fn primary_is_always_in_categories() {
+        for p in [
+            "Pack/Kicks/Clap_Layer_02.wav",
+            "Pack/808s/808_Long_C.wav",
+            "a/b/c.wav",
+        ] {
+            let t = tags_for(p);
+            assert!(t.primary.is_none_or(|c| t.categories.contains(c)), "{p}");
+            assert_eq!(t.primary.is_none(), t.categories.is_empty(), "{p}");
+        }
+    }
+
+    #[test]
+    fn name_kind_has_no_defaults() {
+        // Defaults (drum hit => one-shot) live in names_only, not in the raw evidence.
+        assert_eq!(name_tags("x/Kick 1.wav").kind, Kind::Unknown);
+        assert_eq!(tags_for("x/Kick 1.wav").kind, Kind::OneShot);
+        assert_eq!(name_tags("Loops/x.wav").kind, Kind::Loop);
+    }
+
+    #[test]
+    fn category_set_basics() {
+        let mut s = CategorySet::empty();
+        assert!(s.is_empty());
+        s.insert(Category::Fx);
+        s.insert(Category::Kick);
+        assert!(s.contains(Category::Kick) && !s.contains(Category::Snare));
+        assert_eq!(s.iter().collect::<Vec<_>>(), [Category::Kick, Category::Fx]);
+        let mut t = CategorySet::empty();
+        t.insert(Category::Fx);
+        assert!(s.intersects(t));
+        assert!(!t.intersects(CategorySet::empty()));
     }
 
     #[test]

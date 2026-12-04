@@ -1135,9 +1135,14 @@ fn tag_texts(lib: &Library, id: SampleId) -> Vec<String> {
     if let Some(k) = t.kind.label() {
         out.push(k.to_owned());
     }
-    if let Some(c) = t.category {
-        out.push(c.label().to_owned());
-    }
+    // The primary category first, then the rest.
+    out.extend(t.primary.map(|c| c.label().to_owned()));
+    out.extend(
+        t.categories
+            .iter()
+            .filter(|&c| Some(c) != t.primary)
+            .map(|c| c.label().to_owned()),
+    );
     if let Some(bpm) = t.bpm {
         out.push(format!("{bpm} BPM"));
     }
