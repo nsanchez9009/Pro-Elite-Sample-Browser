@@ -32,6 +32,8 @@ struct Sample {
     pack: usize,
     name: NameTags,
     packed: Packed,
+    /// File name says drum loop (drum, beat, break, top, perc).
+    drum_loop: bool,
 }
 
 #[derive(Default)]
@@ -89,6 +91,12 @@ fn load() -> Vec<Sample> {
                 pack: *packs.entry(top).or_insert(next),
                 name: name_tags(&r.rel_path),
                 packed: r.packed(),
+                drum_loop: {
+                    let file = r.rel_path.rsplit('/').next().unwrap_or_default().to_lowercase();
+                    ["drum", "beat", "break", "top loop", "perc"]
+                        .iter()
+                        .any(|w| file.contains(w))
+                },
             }
         })
         .collect()
@@ -106,6 +114,8 @@ fn eval_library() {
     let mut variants: [Tally; 2] = Default::default();
     let mut confident: [Tally; 2] = Default::default();
     let mut bpm_why = [0usize; 4]; // missing, right, half/double, other
+    let mut key_why = [0usize; 4]; // missing, right, relative, other
+    let mut drum_keys = [0usize; 2]; // drum loops without a named key: [total, given a key]
     let mut per: HashMap<Category, (Tally, usize)> = HashMap::new(); // (recall tally, predicted count)
     let mut confusion: HashMap<(Category, Option<Category>), usize> = HashMap::new();
 
@@ -189,6 +199,30 @@ fn eval_library() {
                     Some(_) => bpm_why[3] += 1,
                 }
             }
+            // Key: loops with a key in their name.
+            if s.name.kind != Kind::OneShot {
+                if let Some(want) = s.name.key {
+                    let relative = |k: crate::naming::Key| match k.mode {
+                        crate::naming::Mode::Major => (k.pitch + 9) % 12,
+                        crate::naming::Mode::Minor => (k.pitch + 3) % 12,
+                        crate::naming::Mode::Unspecified => 99,
+                    };
+                    key_why[match a.key {
+                        None => 0,
+                        Some(k)
+                            if k.pitch == want.pitch
+                                && (k.mode == want.mode || want.mode == crate::naming::Mode::Unspecified) =>
+                        {
+                            1
+                        }
+                        Some(k) if k.mode != want.mode && k.pitch == relative(want) => 2,
+                        Some(_) => 3,
+                    }] += 1;
+                } else if s.drum_loop {
+                    drum_keys[0] += 1;
+                    drum_keys[1] += usize::from(a.key.is_some());
+                }
+            }
         }
     }
 
@@ -204,6 +238,16 @@ fn eval_library() {
         "  bpm: missing {} right {} half/double {} other {}",
         bpm_why[0], bpm_why[1], bpm_why[2], bpm_why[3]
     );
+    let keyed: usize = key_why[1..].iter().sum();
+    println!(
+        "key (named): missing {} right {} relative {} other {} -> {:.1} % right of those given a key",
+        key_why[0],
+        key_why[1],
+        key_why[2],
+        key_why[3],
+        100.0 * key_why[1] as f64 / keyed.max(1) as f64
+    );
+    println!("drum loops given a key: {} of {}", drum_keys[1], drum_keys[0]);
     println!("\nper category: recall | precision-ish (named samples tagged with it that were named it)");
     for c in SCORED.iter().chain(&[Category::Pad, Category::Fx]) {
         if let Some((t, _)) = per.get(c) {

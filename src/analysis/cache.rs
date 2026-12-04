@@ -5,7 +5,7 @@
 //!
 //!   "CDAN" u32:format u32:ANALYSIS_VERSION
 //!   u32:roots { str:path }*
-//!   u32:records { u16:root u64:size u64:mtime [u8; 24]:features
+//!   u32:records { u16:root u64:size u64:mtime [u8; FEATURE_COUNT]:features
 //!                 u16:bpm_x10 u8:key u8:note str:rel_path }*
 //!   str = u32:len + UTF-8 bytes
 
@@ -19,7 +19,7 @@ use crate::scan::{Reader, invalid, put_str, put_u32};
 
 /// Bump whenever `extract`, tempo or key detection changes what they output:
 /// an old cache is then dropped and everything is analyzed again.
-pub const ANALYSIS_VERSION: u32 = 2;
+pub const ANALYSIS_VERSION: u32 = 3;
 
 const MAGIC: &[u8; 4] = b"CDAN";
 const FORMAT: u32 = 1;
@@ -42,7 +42,7 @@ pub struct Record {
     pub note: u8,
 }
 
-/// What analysis found about one file, in 28 bytes.
+/// What analysis found about one file, in FEATURE_COUNT + 4 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Packed {
     pub features: [u8; FEATURE_COUNT],

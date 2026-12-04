@@ -6,7 +6,7 @@ use bpm_key::{Analysis, Config};
 use crate::naming::{Key, Mode};
 
 /// Keys whose lead over the runner-up is smaller than this are guesses.
-pub const KEY_MIN_MARGIN: f32 = 0.05;
+pub const KEY_MIN_MARGIN: f32 = 0.15;
 
 /// Loops are usually cut to whole bars; these are the tempos to snap to.
 const SNAP_RANGE: std::ops::RangeInclusive<f32> = 70.0..=180.0;
@@ -120,6 +120,49 @@ mod tests {
             let (got, _) = tempo_and_key(&x, synth::RATE);
             let got = snap_bpm(got.expect("a tempo"), x.len() as f32 / synth::RATE as f32);
             assert!((got - bpm).abs() <= 0.02 * bpm, "{bpm}: {got}");
+        }
+    }
+
+    #[test]
+    fn drum_loops_have_no_clear_key_but_chords_do() {
+        let r = synth::RATE as f32;
+        let pattern = |bpm: f32, bars: usize| {
+            let step = 60.0 / bpm / 4.0;
+            let mut out = vec![0.0_f32; (step * 16.0 * bars as f32 * r) as usize];
+            let len = out.len();
+            let mut put = |hit: &[f32], s: usize| {
+                let start = ((s as f32 * step * r) as usize).min(len);
+                for (o, h) in out[start..].iter_mut().zip(hit) {
+                    *o += h;
+                }
+            };
+            for bar in 0..bars {
+                for s in (0..16).step_by(2) {
+                    put(&synth::hat(), bar * 16 + s);
+                }
+                put(&synth::kick(), bar * 16);
+                put(&synth::kick(), bar * 16 + 8);
+            }
+            out
+        };
+        for bpm in [90.0, 120.0, 140.0, 170.0] {
+            for bars in [1, 2, 4] {
+                let margin = tempo_and_key(&pattern(bpm, bars), synth::RATE)
+                    .1
+                    .map_or(0.0, |k| k.1);
+                assert!(margin < KEY_MIN_MARGIN, "{bpm} BPM, {bars} bars: {margin}");
+            }
+        }
+        for chord in [[220.0_f32, 261.63, 329.63], [261.63, 329.63, 392.0]] {
+            let x: Vec<f32> = (0..(4.0 * r) as usize)
+                .map(|i| {
+                    let t = i as f32 / r;
+                    let tone: f32 = chord.iter().map(|f| (std::f32::consts::TAU * f * t).sin()).sum();
+                    0.25 * (-(t % 0.5) / 0.2).exp() * tone
+                })
+                .collect();
+            let margin = tempo_and_key(&x, synth::RATE).1.expect("a key").1;
+            assert!(margin >= KEY_MIN_MARGIN, "{chord:?}: {margin}");
         }
     }
 
