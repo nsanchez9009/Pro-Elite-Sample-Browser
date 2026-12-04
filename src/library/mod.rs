@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use naming::{Category, CategorySet, Group, Kind, Tags};
+use naming::{Category, CategorySet, Group, Key, Kind, Tags};
 
 pub type SampleId = u32;
 pub type FolderId = u32;
@@ -63,7 +63,7 @@ pub enum Scope {
 }
 
 /// Narrows a listing by tag, on top of the sidebar scope and the search.
-/// Chosen categories combine with "or"; the kind must match as well.
+/// Chosen categories combine with "or"; the kind and key must match as well.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TagFilter {
     /// The chosen categories; none chosen = any.
@@ -71,11 +71,13 @@ pub struct TagFilter {
     pub kind: Option<Kind>,
     /// Hearted samples only.
     pub favorites: bool,
+    /// Samples that fit this key (`Key::fits`).
+    pub key: Option<Key>,
 }
 
 impl TagFilter {
     pub const fn is_empty(self) -> bool {
-        self.categories.is_empty() && self.kind.is_none() && !self.favorites
+        self.categories.is_empty() && self.kind.is_none() && !self.favorites && self.key.is_none()
     }
 
     pub const fn has(self, c: Category) -> bool {
@@ -104,6 +106,12 @@ impl TagFilter {
     fn kind_ok(self, tags: Tags) -> bool {
         self.kind.is_none_or(|k| tags.kind == k)
     }
+
+    /// With no key picked, whether the sample has one at all.
+    fn key_ok(self, tags: Tags) -> bool {
+        tags.key
+            .is_some_and(|k| self.key.is_none_or(|picked| k.fits(picked)))
+    }
 }
 
 /// How many samples of a listing each tag chip would show.
@@ -112,6 +120,7 @@ pub struct TagCounts {
     categories: [u32; Category::ALL.len()],
     kinds: [u32; 3],
     favorites: u32,
+    key: u32,
 }
 
 impl TagCounts {
@@ -126,6 +135,11 @@ impl TagCounts {
     pub const fn favorites(&self) -> u32 {
         self.favorites
     }
+
+    /// Samples that fit the picked key, or have any key when none is picked.
+    pub const fn key(&self) -> u32 {
+        self.key
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -135,6 +149,8 @@ pub enum SortKey {
     Size,
     /// A random order that stays the same for the same seed.
     Shuffle(u64),
+    /// Surest key first (from the name, then by confidence), then by name.
+    Sure,
 }
 
 #[derive(Debug, Default)]
@@ -332,19 +348,24 @@ impl Library {
             let hearted = self.favorites[id as usize];
             let (category_ok, kind_ok) = (filter.category_ok(tags), filter.kind_ok(tags));
             let favorite_ok = !filter.favorites || hearted;
+            let has_key = filter.key_ok(tags);
+            let key_ok = filter.key.is_none() || has_key;
             // Each chip counts what it would show: every other filter applies.
-            if kind_ok && favorite_ok {
+            if kind_ok && favorite_ok && key_ok {
                 for c in tags.categories.iter() {
                     counts.categories[c as usize] += 1;
                 }
             }
-            if category_ok && favorite_ok {
+            if category_ok && favorite_ok && key_ok {
                 counts.kinds[kind_index(tags.kind)] += 1;
             }
-            if category_ok && kind_ok && hearted {
+            if category_ok && kind_ok && hearted && key_ok {
                 counts.favorites += 1;
             }
-            category_ok && kind_ok && favorite_ok
+            if category_ok && kind_ok && favorite_ok && has_key {
+                counts.key += 1;
+            }
+            category_ok && kind_ok && favorite_ok && key_ok
         });
         counts
     }
@@ -357,6 +378,14 @@ impl Library {
             }
             SortKey::Shuffle(seed) => {
                 ids.sort_unstable_by_key(|&id| (mix(u64::from(id) ^ seed), self.name_rank[id as usize]));
+                return;
+            }
+            SortKey::Sure => {
+                ids.sort_unstable_by_key(|&id| {
+                    let tags = self.samples[id as usize].tags;
+                    let conf = if tags.key.is_some() { tags.key_conf } else { 0 };
+                    (std::cmp::Reverse(conf), self.name_rank[id as usize])
+                });
                 return;
             }
         }
@@ -777,6 +806,83 @@ mod tests {
         assert_eq!(counts.favorites(), 1);
         lib.set_favorite(kick, false);
         assert!(!lib.is_favorite(kick));
+    }
+
+    #[test]
+    fn key_filter_counts_and_surest_first() {
+        use naming::{Key, Mode, NAME_SURE};
+        let mut lib = Library::build(
+            vec!["/r".into()],
+            vec![true],
+            ["a", "b", "c", "d", "e", "f"]
+                .iter()
+                .map(|n| entry(0, &format!("{n}.wav"), 1))
+                .collect(),
+        );
+        let tag = |kind, pitch, mode, key_conf| Tags {
+            kind,
+            key: Some(Key { pitch, mode }),
+            key_conf,
+            ..Tags::default()
+        };
+        let id = |n: &str| lib.find(Path::new(&format!("/r/{n}.wav"))).unwrap();
+        let updates = [
+            (id("a"), tag(Kind::Loop, 9, Mode::Minor, 100)),
+            (id("b"), tag(Kind::Loop, 0, Mode::Major, 200)),
+            (id("c"), tag(Kind::OneShot, 9, Mode::Unspecified, 150)),
+            (id("d"), tag(Kind::Loop, 4, Mode::Minor, 250)),
+            (id("e"), tag(Kind::Loop, 9, Mode::Minor, NAME_SURE)),
+            (id("f"), Tags::default()),
+        ];
+        lib.set_tags(&updates);
+        let mut ids = Vec::new();
+
+        // No key picked: the key chip counts every keyed sample.
+        lib.query(Scope::All, "", &mut ids);
+        assert_eq!(lib.filter_tags(&mut ids, TagFilter::default()).key(), 5);
+
+        // A minor: the key itself, its relative and mode-less A or C.
+        let mut filter = TagFilter {
+            key: Some(Key {
+                pitch: 9,
+                mode: Mode::Minor,
+            }),
+            ..TagFilter::default()
+        };
+        assert!(!filter.is_empty());
+        lib.query(Scope::All, "", &mut ids);
+        let counts = lib.filter_tags(&mut ids, filter);
+        assert_eq!(names(&lib, &ids), ["a.wav", "b.wav", "c.wav", "e.wav"]);
+        assert_eq!(counts.key(), 4);
+        assert_eq!(
+            counts.kind(Kind::Loop),
+            3,
+            "other chips count with the key applied"
+        );
+
+        // Surest first: the named key, then by confidence.
+        lib.sort(&mut ids, SortKey::Sure, false);
+        assert_eq!(names(&lib, &ids), ["e.wav", "b.wav", "c.wav", "a.wav"]);
+
+        // With the kind too; the key count keeps the kind.
+        filter.kind = Some(Kind::Loop);
+        lib.query(Scope::All, "", &mut ids);
+        let counts = lib.filter_tags(&mut ids, filter);
+        assert_eq!(names(&lib, &ids), ["a.wav", "b.wav", "e.wav"]);
+        assert_eq!(counts.key(), 3);
+
+        // A key nothing fits: empty, and the count says so.
+        filter = TagFilter {
+            key: Some(Key {
+                pitch: 8,
+                mode: Mode::Major,
+            }),
+            ..TagFilter::default()
+        };
+        lib.query(Scope::All, "", &mut ids);
+        let counts = lib.filter_tags(&mut ids, filter);
+        assert!(ids.is_empty());
+        assert_eq!(counts.key(), 0);
     }
 
     #[test]
