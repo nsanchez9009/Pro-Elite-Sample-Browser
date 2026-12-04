@@ -201,6 +201,53 @@ impl Loader {
 // ---------------------------------------------------------------------------
 // Playback
 
+/// Names of the system's audio outputs, sorted, without duplicates.
+pub fn output_devices() -> Vec<String> {
+    use rodio::cpal::traits::HostTrait;
+    let mut names: Vec<String> = rodio::cpal::default_host()
+        .output_devices()
+        .map(|devs| devs.map(|d| d.to_string()).collect())
+        .unwrap_or_default();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The device to open for the `wanted` name: `Ok(None)` means the system
+/// default; `Err` means `wanted` isn't connected (play on the default and
+/// tell the user).
+pub fn pick_device<'a>(available: &'a [String], wanted: Option<&str>) -> Result<Option<&'a str>, String> {
+    match wanted {
+        None => Ok(None),
+        Some(w) => available
+            .iter()
+            .find(|a| *a == w)
+            .map(|a| Some(a.as_str()))
+            .ok_or_else(|| format!("\"{w}\" isn't connected; playing on the default output")),
+    }
+}
+
+/// Opens `name`, or the default device when `name` isn't connected (the app
+/// tells the user about that once, via `pick_device`).
+fn open_sink(name: Option<&str>) -> Result<rodio::MixerDeviceSink, String> {
+    use rodio::cpal::traits::HostTrait;
+    let default =
+        || rodio::DeviceSinkBuilder::open_default_sink().map_err(|e| format!("no audio output: {e}"));
+    let Some(name) = name else {
+        return default();
+    };
+    let device = rodio::cpal::default_host()
+        .output_devices()
+        .ok()
+        .and_then(|mut devs| devs.find(|d| d.to_string() == name));
+    match device {
+        Some(d) => rodio::DeviceSinkBuilder::from_device(d)
+            .and_then(rodio::DeviceSinkBuilder::open_stream)
+            .map_err(|e| format!("can't open {name}: {e}")),
+        None => default(),
+    }
+}
+
 struct Output {
     sink: rodio::MixerDeviceSink,
     player: Option<rodio::Player>,
@@ -209,6 +256,8 @@ struct Output {
 /// Plays one clip at a time.
 pub struct Preview {
     output: Option<Output>,
+    /// Output device by name; `None` = system default.
+    device: Option<String>,
     /// Where in the clip the current player started; the player counts its
     /// position from there.
     start: Duration,
@@ -219,6 +268,7 @@ impl Default for Preview {
     fn default() -> Self {
         Self {
             output: None,
+            device: None,
             start: Duration::ZERO,
             last_active: Instant::now(),
         }
@@ -238,8 +288,7 @@ impl Preview {
         let output = match &mut self.output {
             Some(o) => o,
             None => {
-                let mut sink = rodio::DeviceSinkBuilder::open_default_sink()
-                    .map_err(|e| format!("no audio output: {e}"))?;
+                let mut sink = open_sink(self.device.as_deref())?;
                 sink.log_on_drop(false);
                 self.output.insert(Output { sink, player: None })
             }
@@ -251,6 +300,14 @@ impl Preview {
         self.start = start;
         self.last_active = Instant::now();
         Ok(())
+    }
+
+    /// Uses `name` for the next preview; the open device, if any, is closed.
+    pub fn set_device(&mut self, name: Option<String>) {
+        if self.device != name {
+            self.device = name;
+            self.output = None;
+        }
     }
 
     pub fn stop(&mut self) {
@@ -293,6 +350,14 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pick_device_falls_back() {
+        let available = vec!["A".to_owned()];
+        assert!(pick_device(&available, Some("B")).is_err());
+        assert_eq!(pick_device(&available, Some("A")), Ok(Some("A")));
+        assert_eq!(pick_device(&available, None), Ok(None));
+    }
 
     #[test]
     fn peaks_of_stereo() {

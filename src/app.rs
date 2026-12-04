@@ -20,6 +20,7 @@ use crate::labels::{Label, Labels};
 use crate::library::{FolderId, Library, SampleId, Scope, SortKey, TagCounts, TagFilter, display_name};
 use crate::naming::{Category, Group, Kind};
 use crate::scan::{IndexEvent, Indexer};
+use crate::settings::{self, Settings};
 use crate::store;
 
 const ROW_H: f32 = 18.0;
@@ -70,6 +71,7 @@ struct Files {
     places: PathBuf,
     index: PathBuf,
     labels: PathBuf,
+    settings: PathBuf,
 }
 
 pub struct App {
@@ -107,6 +109,11 @@ pub struct App {
     clip: Option<(SampleId, Arc<Clip>)>,
 
     status: Option<String>,
+
+    settings: Settings,
+    settings_open: bool,
+    /// Output devices, listed when the Settings window opens.
+    devices: Vec<String>,
 }
 
 impl App {
@@ -118,6 +125,7 @@ impl App {
             places: d.join("places.txt"),
             index: d.join("index.bin"),
             labels: d.join("labels.tsv"),
+            settings: d.join("settings.txt"),
         });
         if files.is_none() {
             status = Some("Can't find a folder for settings; nothing will be saved.".to_owned());
@@ -137,6 +145,21 @@ impl App {
                 status = Some(format!("Couldn't read your color labels: {e}"));
                 Labels::default()
             });
+
+        let settings = files
+            .as_ref()
+            .map_or_else(|| Ok(Settings::default()), |f| settings::load(&f.settings))
+            .unwrap_or_else(|e| {
+                status = Some(format!("Couldn't read your settings: {e}"));
+                Settings::default()
+            });
+        let mut preview = Preview::default();
+        if let Some(name) = &settings.output_device {
+            if let Err(msg) = crate::audio::pick_device(&crate::audio::output_devices(), Some(name)) {
+                status = Some(msg);
+            }
+            preview.set_device(Some(name.clone()));
+        }
 
         let mut added = false;
         for p in extra_places {
@@ -179,10 +202,13 @@ impl App {
             list_view: (0.0, 0.0),
             focus_search: false,
             loader,
-            preview: Preview::default(),
+            preview,
             pending: None,
             clip: None,
             status,
+            settings,
+            settings_open: false,
+            devices: Vec::new(),
         };
         if added {
             app.save_places();
@@ -500,7 +526,7 @@ impl App {
             } else {
                 "Loading…".to_owned()
             };
-            let right_w = 110.0;
+            let right_w = 140.0;
             let edit = TextEdit::singleline(&mut self.search)
                 .id(search_id())
                 .hint_text(SEARCH_HINT)
@@ -521,6 +547,13 @@ impl App {
                 self.visible_dirty = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if gear_button(ui).on_hover_text("Settings").clicked() {
+                    self.settings_open = !self.settings_open;
+                    if self.settings_open {
+                        self.devices = crate::audio::output_devices();
+                    }
+                }
+                ui.add_space(4.0);
                 ui.label(egui::RichText::new(count).color(theme::DIM));
                 if self.scanning && self.loaded {
                     ui.add(egui::Spinner::new().size(10.0))
@@ -528,6 +561,62 @@ impl App {
                 }
             });
         });
+    }
+
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.settings_open;
+        let mut changed = false;
+        egui::Window::new("Settings")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::RIGHT_TOP, Vec2::new(-8.0, 36.0))
+            .show(ctx, |ui| {
+                egui::Grid::new("settings")
+                    .num_columns(2)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("Output");
+                        let current = self.settings.output_device.clone();
+                        egui::ComboBox::from_id_salt("output")
+                            .width(220.0)
+                            .selected_text(current.as_deref().unwrap_or("System default"))
+                            .show_ui(ui, |ui| {
+                                let choices =
+                                    std::iter::once(None).chain(self.devices.iter().map(|d| Some(d.clone())));
+                                for choice in choices {
+                                    let text = choice.as_deref().unwrap_or("System default").to_owned();
+                                    if ui.selectable_label(current == choice, text).clicked()
+                                        && current != choice
+                                    {
+                                        self.settings.output_device = choice;
+                                        changed = true;
+                                    }
+                                }
+                            });
+                        ui.end_row();
+
+                        ui.label("Analysis");
+                        changed |= ui
+                            .checkbox(&mut self.settings.analyze, "Listen to samples to tag them")
+                            .changed();
+                        ui.end_row();
+
+                        ui.label("");
+                        ui.add_enabled(false, egui::Button::new("Analyze again"))
+                            .on_hover_text("Forget what was learned and listen to everything again");
+                        ui.end_row();
+                    });
+            });
+        self.settings_open = open;
+        if changed {
+            self.preview.set_device(self.settings.output_device.clone());
+            if let Some(f) = &self.files
+                && let Err(e) = settings::save(&f.settings, &self.settings)
+            {
+                self.status = Some(format!("Couldn't save your settings: {e}"));
+            }
+        }
     }
 
     fn sidebar(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -1009,6 +1098,9 @@ impl eframe::App for App {
             self.file_list(ui, &mut actions);
         });
 
+        if self.settings_open {
+            self.settings_window(&ctx);
+        }
         for action in actions {
             self.apply(action, frame);
         }
@@ -1131,6 +1223,23 @@ fn tag_chip(ui: &mut Ui, text: &str, count: u32, on: bool, sense: Sense) -> egui
 }
 
 const DIE_SIZE: f32 = 16.0;
+
+/// A small cog.
+fn gear_button(ui: &mut Ui) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let color = if resp.hovered() { theme::TEXT } else { theme::DIM };
+        let p = ui.painter();
+        let c = rect.center();
+        for i in 0..8 {
+            let a = i as f32 * std::f32::consts::TAU / 8.0;
+            let dir = Vec2::angled(a);
+            p.line_segment([c + dir * 4.5, c + dir * 7.5], Stroke::new(2.2, color));
+        }
+        p.circle_stroke(c, 4.5, Stroke::new(2.0, color));
+    }
+    resp
+}
 
 /// Play (triangle) or stop (square), dimmed when nothing is selected.
 fn transport_button(ui: &mut Ui, playing: bool, enabled: bool) -> egui::Response {

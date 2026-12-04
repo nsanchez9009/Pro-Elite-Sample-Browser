@@ -12,6 +12,7 @@ mod labels;
 mod library;
 mod naming;
 mod scan;
+mod settings;
 mod store;
 
 use std::path::PathBuf;
