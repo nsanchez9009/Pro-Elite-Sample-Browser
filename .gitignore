@@ -1,3 +1,5 @@
 /target
 .DS_Store
 /dist
+# Your own icon for the dev copy (packaging/macos/dev.sh)
+/packaging/macos/dev-icon.png
