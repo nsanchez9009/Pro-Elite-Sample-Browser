@@ -42,13 +42,18 @@ pub struct Record {
     pub note: u8,
 }
 
-impl Record {
-    pub fn new((root, rel_path, size, mtime): (u16, &str, u64, u64), a: &AudioResult) -> Self {
+/// What analysis found about one file, in 28 bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Packed {
+    pub features: [u8; FEATURE_COUNT],
+    pub bpm_x10: u16,
+    pub key: u8,
+    pub note: u8,
+}
+
+impl Packed {
+    pub fn new(a: &AudioResult) -> Self {
         Self {
-            root,
-            rel_path: rel_path.to_owned(),
-            size,
-            mtime,
             features: quantize(&a.features),
             bpm_x10: a
                 .bpm
@@ -74,6 +79,30 @@ impl Record {
                 mode: [Mode::Major, Mode::Minor, Mode::Unspecified][usize::from(self.key / 12)],
             }),
             note: (self.note < 12).then_some(self.note),
+        }
+    }
+}
+
+impl Record {
+    pub fn from_packed((root, rel_path, size, mtime): (u16, &str, u64, u64), p: Packed) -> Self {
+        Self {
+            root,
+            rel_path: rel_path.to_owned(),
+            size,
+            mtime,
+            features: p.features,
+            bpm_x10: p.bpm_x10,
+            key: p.key,
+            note: p.note,
+        }
+    }
+
+    pub fn packed(&self) -> Packed {
+        Packed {
+            features: self.features,
+            bpm_x10: self.bpm_x10,
+            key: self.key,
+            note: self.note,
         }
     }
 }
@@ -301,8 +330,8 @@ mod tests {
             }),
             note: Some(9),
         };
-        let r = Record::new((1, "a/b.wav", 5, 6), &audio);
-        let back = r.audio();
+        let r = Record::from_packed((1, "a/b.wav", 5, 6), Packed::new(&audio));
+        let back = r.packed().audio();
         assert_eq!(
             (r.root, r.rel_path.as_str(), r.size, r.mtime),
             (1, "a/b.wav", 5, 6)
@@ -310,15 +339,12 @@ mod tests {
         assert_eq!(back.bpm, Some(121.6));
         assert_eq!(back.key, audio.key);
         assert_eq!(back.note, Some(9));
-        let none = Record::new(
-            (0, "x", 0, 0),
-            &AudioResult {
-                bpm: None,
-                key: None,
-                note: None,
-                ..audio
-            },
-        )
+        let none = Packed::new(&AudioResult {
+            bpm: None,
+            key: None,
+            note: None,
+            ..audio
+        })
         .audio();
         assert_eq!((none.bpm, none.key, none.note), (None, None, None));
     }

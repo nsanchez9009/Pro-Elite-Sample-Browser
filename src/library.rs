@@ -426,14 +426,6 @@ impl Library {
         }
     }
 
-    pub fn mtime(&self, id: SampleId) -> u64 {
-        self.samples[id as usize].mtime
-    }
-
-    pub fn root_of(&self, id: SampleId) -> u16 {
-        self.samples[id as usize].root
-    }
-
     /// What identifies a file's content for the analysis cache:
     /// (root, relative path, size, mtime).
     pub fn analysis_key(&self, id: SampleId) -> (u16, &str, u64, u64) {
@@ -801,10 +793,8 @@ mod tests {
         let mut out = Vec::new();
         lib.query(Scope::Group(Group::Pads), "", &mut out);
         assert!(out.contains(&top));
-        assert_eq!(lib.root_of(top), 0);
 
         let lib = Library::build(vec!["/r".into()], vec![true], entries);
-        assert_eq!(lib.mtime(0), 77);
         assert_eq!(lib.analysis_key(0), (0, "top.wav", 10, 77));
     }
 

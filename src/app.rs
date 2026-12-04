@@ -14,11 +14,12 @@ use eframe::egui::{
     Vec2, collapsing_header::CollapsingState,
 };
 
+use crate::analysis::{AnalysisEvent, Analyzer, WorkItem};
 use crate::audio::{Clip, Loader, Preview};
 use crate::drag_out;
 use crate::labels::{Label, Labels};
 use crate::library::{FolderId, Library, SampleId, Scope, SortKey, TagCounts, TagFilter, display_name};
-use crate::naming::{Category, Group, Kind};
+use crate::naming::{Category, Group, Kind, tags_for};
 use crate::scan::{IndexEvent, Indexer};
 use crate::settings::{self, Settings};
 use crate::store;
@@ -26,6 +27,8 @@ use crate::store;
 const ROW_H: f32 = 18.0;
 const SIZE_COL_W: f32 = 72.0;
 const PLAYHEAD_FPS: f32 = 30.0;
+/// Visible rows sent to the front of the analysis queue when the view changes.
+const PRIORITIZE_VISIBLE: usize = 500;
 
 mod theme {
     use eframe::egui::Color32;
@@ -72,6 +75,7 @@ struct Files {
     index: PathBuf,
     labels: PathBuf,
     settings: PathBuf,
+    analysis: PathBuf,
 }
 
 pub struct App {
@@ -79,6 +83,12 @@ pub struct App {
     places: Vec<PathBuf>,
     labels: Labels,
     indexer: Indexer,
+    analyzer: Analyzer,
+    /// (done, total) while analysis runs.
+    analysis: Option<(usize, usize)>,
+    analysis_paused: bool,
+    /// The view whose first rows were last sent to the analysis queue.
+    prioritized: Option<(Scope, String, TagFilter)>,
     library: Library,
     /// False until the first library (cached or scanned) arrives.
     loaded: bool,
@@ -126,6 +136,7 @@ impl App {
             index: d.join("index.bin"),
             labels: d.join("labels.tsv"),
             settings: d.join("settings.txt"),
+            analysis: d.join("analysis.bin"),
         });
         if files.is_none() {
             status = Some("Can't find a folder for settings; nothing will be saved.".to_owned());
@@ -177,6 +188,13 @@ impl App {
         let indexer = Indexer::new(index_file, move || ctx.request_repaint());
 
         let ctx = cc.egui_ctx.clone();
+        let analysis_file = files.as_ref().map_or_else(
+            || std::env::temp_dir().join("cratedig-analysis.bin"),
+            |f| f.analysis.clone(),
+        );
+        let analyzer = Analyzer::new(analysis_file, move || ctx.request_repaint());
+
+        let ctx = cc.egui_ctx.clone();
         let loader = Loader::new(move || ctx.request_repaint())
             .map_err(|e| status = Some(format!("Previews are off: {e}")))
             .ok();
@@ -186,6 +204,10 @@ impl App {
             places,
             labels,
             indexer,
+            analyzer,
+            analysis: None,
+            analysis_paused: false,
+            prioritized: None,
             library: Library::default(),
             loaded: false,
             scanning: false,
@@ -277,6 +299,44 @@ impl App {
         self.clip = None;
         self.pending = None;
         self.visible_dirty = true;
+        self.start_analysis();
+    }
+
+    /// Listens to the whole library in the background (cached results come
+    /// back at once), if the user wants that.
+    fn start_analysis(&mut self) {
+        if !self.settings.analyze {
+            return;
+        }
+        let lib = &self.library;
+        let items: Vec<WorkItem> = (0..lib.len() as SampleId)
+            .map(|id| {
+                let (root, rel_path, size, mtime) = lib.analysis_key(id);
+                WorkItem {
+                    id,
+                    root,
+                    rel_path: rel_path.to_owned(),
+                    size,
+                    mtime,
+                }
+            })
+            .collect();
+        self.analysis = Some((0, items.len()));
+        self.prioritized = None;
+        self.analyzer.start(lib.roots().to_vec(), items);
+        self.analyzer.set_paused(self.analysis_paused);
+    }
+
+    /// Stops listening and goes back to tags from names alone.
+    fn stop_analysis(&mut self) {
+        self.analyzer.stop();
+        self.analysis = None;
+        let lib = &self.library;
+        let names: Vec<_> = (0..lib.len() as SampleId)
+            .map(|id| (id, tags_for(lib.rel_path(id))))
+            .collect();
+        self.library.set_tags(&names);
+        self.visible_dirty = true;
     }
 
     fn set_label(&mut self, id: SampleId, label: Option<Label>) {
@@ -294,6 +354,9 @@ impl App {
 
     fn select(&mut self, id: SampleId, play: bool) {
         let changed = self.selected != Some(id);
+        if changed && self.analysis.is_some() {
+            self.analyzer.prioritize(&[id]);
+        }
         self.selected = Some(id);
         if changed {
             self.preview.stop();
@@ -426,6 +489,18 @@ impl App {
             }
         }
 
+        while let Some(event) = self.analyzer.poll() {
+            match event {
+                AnalysisEvent::Tagged(tags) => {
+                    self.library.set_tags(&tags);
+                    self.visible_dirty = true;
+                }
+                AnalysisEvent::Progress { done, total } => self.analysis = Some((done, total)),
+                AnalysisEvent::Finished => self.analysis = None,
+                AnalysisEvent::Failed(msg) => self.status = Some(msg),
+            }
+        }
+
         let Some((req, result)) = self.loader.as_ref().and_then(Loader::poll) else {
             return;
         };
@@ -504,6 +579,12 @@ impl App {
             if (self.sort, self.ascending) != (SortKey::Name, true) {
                 self.library.sort(&mut self.visible, self.sort, self.ascending);
             }
+            let view = (self.scope, self.search.clone(), self.tag_filter);
+            if self.analysis.is_some() && self.prioritized.as_ref() != Some(&view) {
+                let n = self.visible.len().min(PRIORITIZE_VISIBLE);
+                self.analyzer.prioritize(&self.visible[..n]);
+                self.prioritized = Some(view);
+            }
         }
     }
 
@@ -526,7 +607,7 @@ impl App {
             } else {
                 "Loading…".to_owned()
             };
-            let right_w = 140.0;
+            let right_w = if self.analysis.is_some() { 360.0 } else { 140.0 };
             let edit = TextEdit::singleline(&mut self.search)
                 .id(search_id())
                 .hint_text(SEARCH_HINT)
@@ -554,6 +635,22 @@ impl App {
                     }
                 }
                 ui.add_space(4.0);
+                if let Some((done, total)) = self.analysis {
+                    let label = if self.analysis_paused { "Resume" } else { "Pause" };
+                    if ui.small_button(label).clicked() {
+                        self.analysis_paused = !self.analysis_paused;
+                        self.analyzer.set_paused(self.analysis_paused);
+                    }
+                    let text = format!("Analyzing {} / {}", fmt_count(done), fmt_count(total));
+                    ui.label(egui::RichText::new(text).color(theme::DIM))
+                        .on_hover_text(
+                            "Listening to your samples to tag them. Runs once; later only new files.",
+                        );
+                    if !self.analysis_paused {
+                        ui.add(egui::Spinner::new().size(10.0));
+                    }
+                    ui.add_space(8.0);
+                }
                 ui.label(egui::RichText::new(count).color(theme::DIM));
                 if self.scanning && self.loaded {
                     ui.add(egui::Spinner::new().size(10.0))
@@ -566,6 +663,8 @@ impl App {
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.settings_open;
         let mut changed = false;
+        let mut analyze_changed = false;
+        let mut analyze_again = false;
         egui::Window::new("Settings")
             .open(&mut open)
             .collapsible(false)
@@ -597,25 +696,41 @@ impl App {
                         ui.end_row();
 
                         ui.label("Analysis");
-                        changed |= ui
+                        analyze_changed = ui
                             .checkbox(&mut self.settings.analyze, "Listen to samples to tag them")
                             .changed();
                         ui.end_row();
 
                         ui.label("");
-                        ui.add_enabled(false, egui::Button::new("Analyze again"))
-                            .on_hover_text("Forget what was learned and listen to everything again");
+                        analyze_again = ui
+                            .add_enabled(self.settings.analyze, egui::Button::new("Analyze again"))
+                            .on_hover_text("Forget what was learned and listen to everything again")
+                            .clicked();
                         ui.end_row();
                     });
             });
         self.settings_open = open;
+        if analyze_changed {
+            if self.settings.analyze {
+                self.start_analysis();
+            } else {
+                self.stop_analysis();
+            }
+        }
+        if analyze_again {
+            if let Err(e) = self.analyzer.clear_cache() {
+                self.status = Some(format!("Couldn't delete the old analysis: {e}"));
+            }
+            self.start_analysis();
+        }
         if changed {
             self.preview.set_device(self.settings.output_device.clone());
-            if let Some(f) = &self.files
-                && let Err(e) = settings::save(&f.settings, &self.settings)
-            {
-                self.status = Some(format!("Couldn't save your settings: {e}"));
-            }
+        }
+        if (changed || analyze_changed)
+            && let Some(f) = &self.files
+            && let Err(e) = settings::save(&f.settings, &self.settings)
+        {
+            self.status = Some(format!("Couldn't save your settings: {e}"));
         }
     }
 

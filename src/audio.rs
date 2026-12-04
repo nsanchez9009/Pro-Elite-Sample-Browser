@@ -55,26 +55,55 @@ pub fn decode(path: &Path) -> Result<Clip, String> {
 }
 
 /// The first `max` of `path`, mixed down to one channel, and its sample rate.
-#[cfg_attr(not(test), allow(dead_code))] // used by the analyzer
+#[cfg(test)]
 pub fn decode_mono(path: &Path, max: Duration) -> Result<(Vec<f32>, u32), String> {
-    let (samples, channels, rate) = decode_interleaved(path, max)?;
-    let ch = usize::from(channels.get());
-    let mono = if ch == 1 {
-        samples
-    } else {
-        samples
-            .chunks_exact(ch)
-            .map(|frame| frame.iter().sum::<f32>() / ch as f32)
-            .collect()
-    };
-    Ok((mono, rate.get()))
+    let mut mono = Vec::new();
+    let rate = decode_mono_into(path, max, &mut mono)?;
+    Ok((mono, rate))
 }
 
-/// Decodes up to `max` of audio as interleaved samples.
+/// Like `decode_mono`, into `mono` (cleared first), so a caller decoding many
+/// files can reuse one buffer. Mixes as it decodes, so memory stays at one
+/// channel's worth.
+pub fn decode_mono_into(path: &Path, max: Duration, mono: &mut Vec<f32>) -> Result<u32, String> {
+    mono.clear();
+    let (_, rate) = decode_with(path, max, |chunk, ch, expected| {
+        if mono.is_empty() {
+            mono.reserve(expected);
+        }
+        if ch == 1 {
+            mono.extend_from_slice(chunk);
+        } else {
+            let scale = 1.0 / ch as f32;
+            mono.extend(chunk.chunks_exact(ch).map(|f| f.iter().sum::<f32>() * scale));
+        }
+    })?;
+    Ok(rate.get())
+}
+
 /// Interleaved samples, channel count and sample rate.
 type Decoded = (Vec<f32>, NonZero<u16>, NonZero<u32>);
 
+/// Decodes up to `max` of audio as interleaved samples.
 fn decode_interleaved(path: &Path, max: Duration) -> Result<Decoded, String> {
+    let mut samples: Vec<f32> = Vec::new();
+    let (channels, rate) = decode_with(path, max, |chunk, ch, expected| {
+        if samples.capacity() == 0 {
+            samples.reserve_exact(expected * ch);
+        }
+        samples.extend_from_slice(chunk);
+    })?;
+    Ok((samples, channels, rate))
+}
+
+/// Decodes up to `max` of `path`, handing `sink` each packet's interleaved
+/// samples (whole frames only), the channel count, and how many frames to
+/// expect in all (a capacity hint).
+fn decode_with(
+    path: &Path,
+    max: Duration,
+    mut sink: impl FnMut(&[f32], usize, usize),
+) -> Result<(NonZero<u16>, NonZero<u32>), String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -88,6 +117,7 @@ fn decode_interleaved(path: &Path, max: Duration) -> Result<Decoded, String> {
         .default_track(TrackType::Audio)
         .ok_or("no audio in this file")?;
     let track_id = track.id;
+    let track_frames = track.num_frames;
     let params = track
         .codec_params
         .as_ref()
@@ -97,8 +127,10 @@ fn decode_interleaved(path: &Path, max: Duration) -> Result<Decoded, String> {
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|e| format!("unsupported codec: {e}"))?;
 
-    let mut samples: Vec<f32> = Vec::new();
-    let mut format_info: Option<(NonZero<u16>, NonZero<u32>, usize)> = None;
+    let mut scratch: Vec<f32> = Vec::new();
+    // (channels, rate, frame limit, frames to expect)
+    let mut format_info: Option<(NonZero<u16>, NonZero<u32>, usize, usize)> = None;
+    let mut frames_done = 0;
     loop {
         let packet = match format.next_packet() {
             Ok(Some(p)) => p,
@@ -118,7 +150,7 @@ fn decode_interleaved(path: &Path, max: Duration) -> Result<Decoded, String> {
             Err(SymphoniaError::DecodeError(_)) => continue,
             Err(e) => return Err(e.to_string()),
         };
-        let (_, _, limit) = match format_info {
+        let (channels, _, limit, expected) = match format_info {
             Some(info) => info,
             None => {
                 let spec = buf.spec();
@@ -127,24 +159,24 @@ fn decode_interleaved(path: &Path, max: Duration) -> Result<Decoded, String> {
                     .and_then(NonZero::new)
                     .ok_or("bad channel count")?;
                 let rate = NonZero::new(spec.rate()).ok_or("bad sample rate")?;
-                let frames = (max.as_secs_f64() * f64::from(rate.get())) as usize;
-                let limit = frames * usize::from(channels.get());
-                *format_info.insert((channels, rate, limit))
+                let limit = (max.as_secs_f64() * f64::from(rate.get())) as usize;
+                let expected = track_frames.map_or(limit, |n| (n as usize).min(limit));
+                *format_info.insert((channels, rate, limit, expected))
             }
         };
-        let start = samples.len();
-        samples.resize(start + buf.samples_interleaved(), 0.0);
-        buf.copy_to_slice_interleaved(&mut samples[start..]);
-        if samples.len() >= limit {
-            samples.truncate(limit);
+        let ch = usize::from(channels.get());
+        scratch.resize(buf.samples_interleaved(), 0.0);
+        buf.copy_to_slice_interleaved(&mut scratch[..]);
+        let frames = (scratch.len() / ch).min(limit - frames_done);
+        sink(&scratch[..frames * ch], ch, expected);
+        frames_done += frames;
+        if frames_done >= limit {
             break;
         }
     }
 
-    let (channels, rate, _) = format_info.ok_or("the file has no audio")?;
-    // Keep whole frames only.
-    samples.truncate(samples.len() - samples.len() % usize::from(channels.get()));
-    Ok((samples, channels, rate))
+    let (channels, rate, _, _) = format_info.ok_or("the file has no audio")?;
+    Ok((channels, rate))
 }
 
 /// Peak level of interleaved `samples` in `buckets` equal slices of time.
