@@ -5,6 +5,32 @@ use std::path::Path;
 
 use crate::store;
 
+/// The window's colors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl Theme {
+    pub const ALL: [Self; 2] = [Self::Dark, Self::Light];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// Output device by name; `None` follows the system default.
@@ -15,6 +41,7 @@ pub struct Settings {
     pub loop_playback: bool,
     /// Window stays above other apps.
     pub pin: bool,
+    pub theme: Theme,
 }
 
 impl Default for Settings {
@@ -24,6 +51,7 @@ impl Default for Settings {
             analyze: true,
             loop_playback: false,
             pin: false,
+            theme: Theme::Dark,
         }
     }
 }
@@ -43,6 +71,12 @@ pub fn load(path: &Path) -> io::Result<Settings> {
             Some(("analyze", v)) => s.analyze = v.trim() != "false",
             Some(("loop", v)) => s.loop_playback = v.trim() == "true",
             Some(("pin", v)) => s.pin = v.trim() == "true",
+            Some(("theme", v)) => {
+                s.theme = Theme::ALL
+                    .into_iter()
+                    .find(|t| t.key() == v.trim())
+                    .unwrap_or_default();
+            }
             _ => {}
         }
     }
@@ -58,6 +92,7 @@ pub fn save(path: &Path, s: &Settings) -> io::Result<()> {
     text.push_str(&format!("analyze={}\n", s.analyze));
     text.push_str(&format!("loop={}\n", s.loop_playback));
     text.push_str(&format!("pin={}\n", s.pin));
+    text.push_str(&format!("theme={}\n", s.theme.key()));
     store::write_atomic(path, text.as_bytes())
 }
 
@@ -78,6 +113,7 @@ mod tests {
             analyze: false,
             loop_playback: true,
             pin: true,
+            theme: Theme::Light,
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path).unwrap(), s);
@@ -91,7 +127,18 @@ mod tests {
         assert!(s.analyze);
         assert!(!s.loop_playback);
         assert!(!s.pin);
+        assert_eq!(s.theme, Theme::Dark);
         assert_eq!(s.output_device, None);
+    }
+
+    #[test]
+    fn settings_unknown_theme_is_dark() {
+        let path = temp_file("theme");
+        std::fs::write(&path, "theme=purple\n").unwrap();
+        assert_eq!(load(&path).unwrap().theme, Theme::Dark);
+        std::fs::write(&path, "theme=light\n").unwrap();
+        assert_eq!(load(&path).unwrap().theme, Theme::Light);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

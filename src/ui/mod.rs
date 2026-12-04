@@ -135,8 +135,6 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, extra_places: Vec<PathBuf>) -> Self {
-        apply_style(&cc.egui_ctx);
-
         let mut status = None;
         let files = store::data_dir().map(|d| Files {
             places: d.join("places.txt"),
@@ -175,6 +173,7 @@ impl App {
                 status = Some(format!("Couldn't read your settings: {e}"));
                 Settings::default()
             });
+        apply_style(&cc.egui_ctx, settings.theme);
         cc.egui_ctx
             .send_viewport_cmd(egui::ViewportCommand::WindowLevel(window_level(settings.pin)));
         let mut preview = Preview::default();
@@ -655,7 +654,7 @@ impl eframe::App for App {
         self.slim = is_slim(ui.available_width());
         let mut actions = Vec::new();
         let panel_frame = egui::Frame::new()
-            .fill(theme::PANEL_BG)
+            .fill(theme::pal().panel_bg)
             .inner_margin(egui::Margin::symmetric(8, 6));
 
         egui::Panel::top("top")
@@ -674,7 +673,7 @@ impl eframe::App for App {
         }
         egui::CentralPanel::no_frame().show(ui, |ui| {
             ui.painter()
-                .rect_filled(ui.max_rect(), CornerRadius::ZERO, theme::LIST_BG);
+                .rect_filled(ui.max_rect(), CornerRadius::ZERO, theme::pal().list_bg);
             self.file_list(ui, &mut actions);
         });
 

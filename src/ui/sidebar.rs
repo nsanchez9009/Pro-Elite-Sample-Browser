@@ -71,7 +71,7 @@ impl App {
         ui.add_space(6.0);
         ui.label(
             egui::RichText::new("Drop a folder here to add it")
-                .color(theme::SECTION)
+                .color(theme::pal().section)
                 .small(),
         );
     }

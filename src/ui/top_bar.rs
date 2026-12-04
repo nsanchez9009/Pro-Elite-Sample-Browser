@@ -68,7 +68,7 @@ impl App {
                         self.analyzer.set_paused(self.analysis_paused);
                     }
                     let text = format!("Analyzing {} / {}", fmt_count(done), fmt_count(total));
-                    ui.label(egui::RichText::new(text).color(theme::DIM))
+                    ui.label(egui::RichText::new(text).color(theme::pal().dim))
                         .on_hover_text(
                             "Listening to your samples to tag them. Runs once; later only new files.",
                         );
@@ -78,7 +78,7 @@ impl App {
                     ui.add_space(8.0);
                 }
                 if !self.slim {
-                    ui.label(egui::RichText::new(count).color(theme::DIM));
+                    ui.label(egui::RichText::new(count).color(theme::pal().dim));
                 }
                 if self.scanning && self.loaded {
                     ui.add(egui::Spinner::new().size(10.0))
@@ -113,7 +113,11 @@ impl App {
     fn compact_progress(&mut self, ui: &mut Ui, done: usize, total: usize) {
         let pct = done * 100 / total.max(1);
         let paused = self.analysis_paused;
-        let color = if paused { theme::OFFLINE } else { theme::DIM };
+        let color = if paused {
+            theme::pal().offline
+        } else {
+            theme::pal().dim
+        };
         let tip = format!(
             "{} {} / {}. Click to {}.",
             if paused { "Paused at" } else { "Analyzing" },
@@ -137,6 +141,7 @@ impl App {
         let mut changed = false;
         let mut analyze_changed = false;
         let mut analyze_again = false;
+        let mut theme_changed = false;
         egui::Window::new("Settings")
             .open(&mut open)
             .collapsible(false)
@@ -165,6 +170,21 @@ impl App {
                                     }
                                 }
                             });
+                        ui.end_row();
+
+                        ui.label("Theme");
+                        ui.horizontal(|ui| {
+                            for theme in theme::Theme::ALL {
+                                if ui
+                                    .selectable_label(self.settings.theme == theme, theme.label())
+                                    .clicked()
+                                    && self.settings.theme != theme
+                                {
+                                    self.settings.theme = theme;
+                                    theme_changed = true;
+                                }
+                            }
+                        });
                         ui.end_row();
 
                         ui.label("Analysis");
@@ -198,7 +218,10 @@ impl App {
         if changed {
             self.preview.set_device(self.settings.output_device.clone());
         }
-        if changed || analyze_changed {
+        if theme_changed {
+            apply_style(ctx, self.settings.theme);
+        }
+        if changed || analyze_changed || theme_changed {
             self.save_settings();
         }
     }

@@ -30,14 +30,14 @@ impl<'a> NavRow<'a> {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
         let painter = ui.painter();
         if self.selected {
-            painter.rect_filled(rect, CornerRadius::same(2), theme::SELECTED);
+            painter.rect_filled(rect, CornerRadius::same(2), theme::pal().selected);
         } else if resp.hovered() {
-            painter.rect_filled(rect, CornerRadius::same(2), theme::HOVER);
+            painter.rect_filled(rect, CornerRadius::same(2), theme::pal().hover);
         }
         let color = match (self.selected, self.dimmed) {
-            (true, _) => theme::SELECTED_TEXT,
-            (false, true) => theme::OFFLINE,
-            (false, false) => theme::TEXT,
+            (true, _) => theme::pal().selected_text,
+            (false, true) => theme::pal().offline,
+            (false, false) => theme::pal().text,
         };
         let x = rect.left() + 4.0;
         let font = FontId::proportional(12.0);
@@ -48,9 +48,9 @@ impl<'a> NavRow<'a> {
                 fmt_count(n),
                 FontId::proportional(10.5),
                 if self.selected {
-                    theme::SELECTED_TEXT
+                    theme::pal().selected_text
                 } else {
-                    theme::SECTION
+                    theme::pal().section
                 },
             );
             r.width() + 8.0
@@ -77,9 +77,9 @@ impl<'a> NavRow<'a> {
 pub(super) fn tag_chip(ui: &mut Ui, text: &str, count: u32, on: bool, sense: Sense) -> egui::Response {
     let font = FontId::proportional(11.0);
     let (fg, dim) = if on {
-        (theme::SELECTED_TEXT, theme::SELECTED_TEXT)
+        (theme::pal().selected_text, theme::pal().selected_text)
     } else {
-        (theme::TEXT, theme::DIM)
+        (theme::pal().text, theme::pal().dim)
     };
     let mut job = egui::text::LayoutJob::default();
     job.append(text, 0.0, egui::TextFormat::simple(font.clone(), fg));
@@ -95,9 +95,9 @@ pub(super) fn tag_chip(ui: &mut Ui, text: &str, count: u32, on: bool, sense: Sen
     let (rect, resp) = ui.allocate_exact_size(galley.size() + 2.0 * pad, sense);
     if ui.is_rect_visible(rect) {
         let fill = match (on, resp.hovered() && sense.senses_click()) {
-            (true, _) => theme::SELECTED,
-            (false, true) => theme::TAG_HOVER,
-            (false, false) => theme::TAG_BG,
+            (true, _) => theme::pal().selected,
+            (false, true) => theme::pal().tag_hover,
+            (false, false) => theme::pal().tag_bg,
         };
         ui.painter().rect_filled(rect, CornerRadius::same(3), fill);
         ui.painter().galley(rect.min + pad, galley, fg);
@@ -111,7 +111,11 @@ pub(super) const DIE_SIZE: f32 = 16.0;
 pub(super) fn gear_button(ui: &mut Ui) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
     if ui.is_rect_visible(rect) {
-        let color = if resp.hovered() { theme::TEXT } else { theme::DIM };
+        let color = if resp.hovered() {
+            theme::pal().text
+        } else {
+            theme::pal().dim
+        };
         let p = ui.painter();
         let c = rect.center();
         for i in 0..8 {
@@ -129,11 +133,15 @@ pub(super) fn transport_button(ui: &mut Ui, playing: bool, enabled: bool) -> egu
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0, 18.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let fill = if resp.hovered() && enabled {
-            theme::TAG_HOVER
+            theme::pal().tag_hover
         } else {
-            theme::TAG_BG
+            theme::pal().tag_bg
         };
-        let color = if enabled { theme::TEXT } else { theme::OFFLINE };
+        let color = if enabled {
+            theme::pal().text
+        } else {
+            theme::pal().offline
+        };
         let p = ui.painter();
         p.rect_filled(rect, CornerRadius::same(3), fill);
         let c = rect.center();
@@ -160,9 +168,9 @@ pub(super) fn loop_button(ui: &mut Ui, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0, 18.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let (fill, color) = match (on, resp.hovered()) {
-            (true, _) => (theme::SELECTED, theme::SELECTED_TEXT),
-            (false, true) => (theme::TAG_HOVER, theme::TEXT),
-            (false, false) => (theme::TAG_BG, theme::DIM),
+            (true, _) => (theme::pal().selected, theme::pal().selected_text),
+            (false, true) => (theme::pal().tag_hover, theme::pal().text),
+            (false, false) => (theme::pal().tag_bg, theme::pal().dim),
         };
         let p = ui.painter();
         p.rect_filled(rect, CornerRadius::same(3), fill);
@@ -199,24 +207,24 @@ pub(super) fn loop_button(ui: &mut Ui, on: bool) -> egui::Response {
 pub(super) fn scope_button(ui: &mut Ui, text: &str) -> egui::Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(text.to_owned(), FontId::proportional(12.0), theme::TEXT);
+        .layout_no_wrap(text.to_owned(), FontId::proportional(12.0), theme::pal().text);
     let size = Vec2::new(galley.size().x + 24.0, 20.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let fill = if resp.hovered() {
-            theme::TAG_HOVER
+            theme::pal().tag_hover
         } else {
-            theme::TAG_BG
+            theme::pal().tag_bg
         };
         let p = ui.painter();
         p.rect_filled(rect, CornerRadius::same(3), fill);
         let text_pos = rect.left_center() + Vec2::new(8.0, -galley.size().y / 2.0);
-        p.galley(text_pos, galley, theme::TEXT);
+        p.galley(text_pos, galley, theme::pal().text);
         sort_arrow(
             p,
             Pos2::new(rect.right() - 9.0, rect.center().y),
             false,
-            theme::DIM,
+            theme::pal().dim,
         );
     }
     resp
@@ -227,9 +235,9 @@ pub(super) fn pin_button(ui: &mut Ui, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0, 18.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let (fill, color) = match (on, resp.hovered()) {
-            (true, _) => (theme::SELECTED, theme::SELECTED_TEXT),
-            (false, true) => (theme::TAG_HOVER, theme::TEXT),
-            (false, false) => (theme::TAG_BG, theme::DIM),
+            (true, _) => (theme::pal().selected, theme::pal().selected_text),
+            (false, true) => (theme::pal().tag_hover, theme::pal().text),
+            (false, false) => (theme::pal().tag_bg, theme::pal().dim),
         };
         let p = ui.painter();
         p.rect_filled(rect, CornerRadius::same(3), fill);
@@ -294,9 +302,15 @@ pub(super) fn heart_chip(ui: &mut Ui, count: u32, on: bool) -> egui::Response {
     } else {
         String::new()
     };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text, font, if on { theme::SELECTED_TEXT } else { theme::DIM });
+    let galley = ui.painter().layout_no_wrap(
+        text,
+        font,
+        if on {
+            theme::pal().selected_text
+        } else {
+            theme::pal().dim
+        },
+    );
     let w = 22.0
         + if galley.size().x > 0.0 {
             galley.size().x + 4.0
@@ -306,13 +320,17 @@ pub(super) fn heart_chip(ui: &mut Ui, count: u32, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 18.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let fill = match (on, resp.hovered()) {
-            (true, _) => theme::SELECTED,
-            (false, true) => theme::TAG_HOVER,
-            (false, false) => theme::TAG_BG,
+            (true, _) => theme::pal().selected,
+            (false, true) => theme::pal().tag_hover,
+            (false, false) => theme::pal().tag_bg,
         };
         let p = ui.painter();
         p.rect_filled(rect, CornerRadius::same(3), fill);
-        let heart = if on { theme::SELECTED_TEXT } else { theme::HEART };
+        let heart = if on {
+            theme::pal().selected_text
+        } else {
+            theme::pal().heart
+        };
         draw_heart(
             p,
             Pos2::new(rect.left() + 11.0, rect.center().y),
@@ -323,7 +341,7 @@ pub(super) fn heart_chip(ui: &mut Ui, count: u32, on: bool) -> egui::Response {
         p.galley(
             Pos2::new(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0),
             galley,
-            theme::DIM,
+            theme::pal().dim,
         );
     }
     resp
@@ -334,9 +352,9 @@ pub(super) fn die_button(ui: &mut Ui, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(DIE_SIZE), Sense::click());
     if ui.is_rect_visible(rect) {
         let (fill, pip) = match (on, resp.hovered()) {
-            (true, _) => (theme::SELECTED, theme::SELECTED_TEXT),
-            (false, true) => (theme::TAG_HOVER, theme::TEXT),
-            (false, false) => (theme::TAG_BG, theme::TEXT),
+            (true, _) => (theme::pal().selected, theme::pal().selected_text),
+            (false, true) => (theme::pal().tag_hover, theme::pal().text),
+            (false, false) => (theme::pal().tag_bg, theme::pal().text),
         };
         let p = ui.painter();
         p.rect_filled(rect.shrink(1.0), CornerRadius::same(3), fill);
@@ -362,6 +380,6 @@ pub(super) fn sort_arrow(painter: &egui::Painter, center: Pos2, ascending: bool,
 
 pub(super) fn section(ui: &mut Ui, title: &str) {
     ui.add_space(10.0);
-    ui.label(egui::RichText::new(title).color(theme::SECTION).size(11.0));
+    ui.label(egui::RichText::new(title).color(theme::pal().section).size(11.0));
     ui.add_space(3.0);
 }

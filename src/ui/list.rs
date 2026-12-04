@@ -6,21 +6,22 @@ impl App {
     pub(super) fn file_list(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         if !self.loaded {
             ui.centered_and_justified(|ui| {
-                ui.label(egui::RichText::new("Loading your library…").color(theme::DIM))
+                ui.label(egui::RichText::new("Loading your library…").color(theme::pal().dim))
             });
             return;
         }
         if self.places.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.label(
-                    egui::RichText::new("Drag a sample folder onto this window to add it.").color(theme::DIM),
+                    egui::RichText::new("Drag a sample folder onto this window to add it.")
+                        .color(theme::pal().dim),
                 );
             });
             return;
         }
         if self.library.is_empty() && !self.scanning {
             ui.centered_and_justified(|ui| {
-                ui.label(egui::RichText::new("No audio files found in your places.").color(theme::DIM));
+                ui.label(egui::RichText::new("No audio files found in your places.").color(theme::pal().dim));
             });
             return;
         }
@@ -140,7 +141,11 @@ impl App {
         let shown = if self.slim { 1 } else { 2 };
         for (r, key, text, align) in columns.into_iter().take(shown) {
             let resp = ui.interact(r, Id::unique(("sort", text)), Sense::click());
-            let color = if resp.hovered() { theme::TEXT } else { theme::DIM };
+            let color = if resp.hovered() {
+                theme::pal().text
+            } else {
+                theme::pal().dim
+            };
             let left = align == Align2::LEFT_CENTER;
             let pos = if left {
                 r.left_center() + Vec2::X * 6.0
@@ -163,8 +168,11 @@ impl App {
                 actions.push(Action::Sort(key));
             }
         }
-        ui.painter()
-            .hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, theme::HOVER));
+        ui.painter().hline(
+            rect.x_range(),
+            rect.bottom(),
+            Stroke::new(1.0, theme::pal().hover),
+        );
     }
 
     /// The Size column is left out of the slim layout.
@@ -181,14 +189,14 @@ impl App {
         let selected = self.selected == Some(id);
         let painter = ui.painter();
         if selected {
-            painter.rect_filled(rect, CornerRadius::ZERO, theme::SELECTED);
+            painter.rect_filled(rect, CornerRadius::ZERO, theme::pal().selected);
         } else if resp.hovered() {
-            painter.rect_filled(rect, CornerRadius::ZERO, theme::HOVER);
+            painter.rect_filled(rect, CornerRadius::ZERO, theme::pal().hover);
         }
         let text_color = if selected {
-            theme::SELECTED_TEXT
+            theme::pal().selected_text
         } else {
-            theme::TEXT
+            theme::pal().text
         };
         let font = FontId::proportional(12.0);
 
@@ -197,10 +205,10 @@ impl App {
         let heart = ui.interact(heart_rect, ui.scope_id().with(("heart", id)), Sense::click());
         let hearted = self.library.is_favorite(id);
         let heart_color = match (hearted, heart.hovered(), selected) {
-            (true, _, true) => Some(theme::SELECTED_TEXT),
-            (true, _, false) => Some(theme::HEART),
-            (false, true, _) => Some(theme::TEXT),
-            (false, false, _) if resp.hovered() || selected => Some(theme::DIM),
+            (true, _, true) => Some(theme::pal().selected_text),
+            (true, _, false) => Some(theme::pal().heart),
+            (false, true, _) => Some(theme::pal().text),
+            (false, false, _) if resp.hovered() || selected => Some(theme::pal().dim),
             _ => None,
         };
         if let Some(color) = heart_color {
@@ -233,9 +241,9 @@ impl App {
                 fmt_size(self.library.size(id)),
                 font,
                 if selected {
-                    theme::SELECTED_TEXT
+                    theme::pal().selected_text
                 } else {
-                    theme::DIM
+                    theme::pal().dim
                 },
             );
         }

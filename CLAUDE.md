@@ -16,7 +16,8 @@ Owner is new-ish to the stack: explain decisions in plain chat, keep internal no
 ui/        window. mod.rs = App state, Action enum (collected while drawing, applied after),
            background polling, `slim` layout (< 600 px: sidebar → top-bar drop-down, no Size);
            top_bar/sidebar/list/bottom_bar = `impl App` per screen part;
-           widgets, theme, platform (OS wording, reveal), format, drag_out
+           widgets, theme (Dark/Light `Palette`; read colors via `theme::pal()`, never hard-code),
+           platform (OS wording, reveal), format, drag_out
 analysis/  listening: features (STFT/YIN/onsets/MFCC), tempo (bpm-key), classify (rules +
            softmax model, `combine` merges with names), cache (analysis.bin), mod (Analyzer
            workers), eval (ignored accuracy harness)

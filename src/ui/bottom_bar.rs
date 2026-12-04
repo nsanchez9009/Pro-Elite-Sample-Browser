@@ -44,7 +44,7 @@ impl App {
                 let mut dismiss = false;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     dismiss = ui.small_button("×").on_hover_text("Dismiss").clicked();
-                    let text = egui::RichText::new(msg).color(theme::PLAYHEAD).small();
+                    let text = egui::RichText::new(msg).color(theme::pal().playhead).small();
                     ui.add(egui::Label::new(text).truncate()).on_hover_text(msg);
                 });
                 if dismiss {
@@ -62,7 +62,7 @@ impl App {
         let (rect, resp) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), wave_h), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, CornerRadius::same(2), theme::WAVE_BG);
+        painter.rect_filled(rect, CornerRadius::same(2), theme::pal().wave_bg);
 
         let Some((clip_id, clip)) = &self.clip else {
             return;
@@ -81,7 +81,7 @@ impl App {
             let top = (mid - peak * half).floor();
             let bottom = (mid + peak * half).ceil().max(top + 1.0);
             let bar = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + 1.0, bottom));
-            painter.rect_filled(bar, CornerRadius::ZERO, theme::WAVE);
+            painter.rect_filled(bar, CornerRadius::ZERO, theme::pal().wave);
         }
         // Click or drag anywhere to play from there.
         let at = |x: f32| ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
@@ -91,7 +91,7 @@ impl App {
             let x = p.x.round() + 0.5;
             painter.line_segment(
                 [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-                Stroke::new(1.0, theme::DIM),
+                Stroke::new(1.0, theme::pal().dim),
             );
         }
         // Holding still mid-drag needn't restart playback every frame.
@@ -106,7 +106,7 @@ impl App {
             let x = rect.left() + t * rect.width();
             painter.line_segment(
                 [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-                Stroke::new(1.5, theme::PLAYHEAD),
+                Stroke::new(1.5, theme::pal().playhead),
             );
         }
     }

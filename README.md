@@ -57,8 +57,8 @@ wide it switches to a slim layout: the sidebar becomes a button at the top left
 cratedig remembers its size and place. On macOS it can't float over an app
 that is in full-screen mode; use a normal (maximized) window for your DAW.
 
-**Settings** (gear icon) picks the audio output device and turns audio analysis
-on or off.
+**Settings** (gear icon) picks the audio output device, the theme (Dark, or a
+mid-gray Light), and turns audio analysis on or off.
 
 ### How tagging works
 
