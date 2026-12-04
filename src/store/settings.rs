@@ -13,6 +13,8 @@ pub struct Settings {
     pub analyze: bool,
     /// Previews repeat until stopped.
     pub loop_playback: bool,
+    /// Window stays above other apps.
+    pub pin: bool,
 }
 
 impl Default for Settings {
@@ -21,6 +23,7 @@ impl Default for Settings {
             output_device: None,
             analyze: true,
             loop_playback: false,
+            pin: false,
         }
     }
 }
@@ -39,6 +42,7 @@ pub fn load(path: &Path) -> io::Result<Settings> {
             Some(("output_device", v)) if !v.is_empty() => s.output_device = Some(v.to_owned()),
             Some(("analyze", v)) => s.analyze = v.trim() != "false",
             Some(("loop", v)) => s.loop_playback = v.trim() == "true",
+            Some(("pin", v)) => s.pin = v.trim() == "true",
             _ => {}
         }
     }
@@ -53,6 +57,7 @@ pub fn save(path: &Path, s: &Settings) -> io::Result<()> {
     }
     text.push_str(&format!("analyze={}\n", s.analyze));
     text.push_str(&format!("loop={}\n", s.loop_playback));
+    text.push_str(&format!("pin={}\n", s.pin));
     store::write_atomic(path, text.as_bytes())
 }
 
@@ -72,6 +77,7 @@ mod tests {
             output_device: Some("MacBook Pro Speakers".into()),
             analyze: false,
             loop_playback: true,
+            pin: true,
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path).unwrap(), s);
@@ -84,7 +90,18 @@ mod tests {
         assert_eq!(s, Settings::default());
         assert!(s.analyze);
         assert!(!s.loop_playback);
+        assert!(!s.pin);
         assert_eq!(s.output_device, None);
+    }
+
+    #[test]
+    fn settings_pin_garbage_is_off() {
+        let path = temp_file("pin");
+        std::fs::write(&path, "pin=yes\n").unwrap();
+        assert!(!load(&path).unwrap().pin);
+        std::fs::write(&path, "pin=true\n").unwrap();
+        assert!(load(&path).unwrap().pin);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
