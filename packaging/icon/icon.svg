@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- cratedig app icon: a crate of records in a ring on a warm sunburst. -->
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="70%">
+      <stop offset="0" stop-color="#a06c48"/>
+      <stop offset="0.55" stop-color="#6e4329"/>
+      <stop offset="1" stop-color="#3b2214"/>
+    </radialGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/>
+      <stop offset="0.5" stop-color="#000000" stop-opacity="0.0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.12"/>
+    </linearGradient>
+    <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <clipPath id="above-crate"><rect x="0" y="0" width="1024" height="520"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+    <g fill="#ffffff" fill-opacity="0.07">
+            <polygon points="512,512 1412.0,512.0 1389.4,712.3"/>
+      <polygon points="512,512 1322.9,902.5 1215.6,1073.1"/>
+      <polygon points="512,512 1073.1,1215.6 902.5,1322.9"/>
+      <polygon points="512,512 712.3,1389.4 512.0,1412.0"/>
+      <polygon points="512,512 311.7,1389.4 121.5,1322.9"/>
+      <polygon points="512,512 -49.1,1215.6 -191.6,1073.1"/>
+      <polygon points="512,512 -298.9,902.5 -365.4,712.3"/>
+      <polygon points="512,512 -388.0,512.0 -365.4,311.7"/>
+      <polygon points="512,512 -298.9,121.5 -191.6,-49.1"/>
+      <polygon points="512,512 -49.1,-191.6 121.5,-298.9"/>
+      <polygon points="512,512 311.7,-365.4 512.0,-388.0"/>
+      <polygon points="512,512 712.3,-365.4 902.5,-298.9"/>
+      <polygon points="512,512 1073.1,-191.6 1215.6,-49.1"/>
+      <polygon points="512,512 1322.9,121.5 1389.4,311.7"/>
+    </g>
+    <rect x="100" y="100" width="824" height="824" fill="url(#gloss)"/>
+  </g>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="184" fill="none" stroke="#2a170d" stroke-opacity="0.5" stroke-width="3"/>
+  <circle cx="512" cy="512" r="272" fill="#5a341f" fill-opacity="0.25" stroke="#ffffff" stroke-width="36"/>
+  <g clip-path="url(#above-crate)">
+    <g>
+      <circle cx="430" cy="478" r="96" fill="#ffffff" stroke="#4a2a18" stroke-width="7"/>
+      <circle cx="430" cy="478" r="74" fill="none" stroke="#c9a891" stroke-width="4"/>
+      <circle cx="430" cy="478" r="56" fill="none" stroke="#c9a891" stroke-width="4"/>
+      <circle cx="430" cy="478" r="32" fill="#7a4a2e"/>
+      <circle cx="430" cy="478" r="7" fill="#ffffff"/>
+    </g>
+    <g>
+      <circle cx="594" cy="478" r="96" fill="#ffffff" stroke="#4a2a18" stroke-width="7"/>
+      <circle cx="594" cy="478" r="74" fill="none" stroke="#c9a891" stroke-width="4"/>
+      <circle cx="594" cy="478" r="56" fill="none" stroke="#c9a891" stroke-width="4"/>
+      <circle cx="594" cy="478" r="32" fill="#7a4a2e"/>
+      <circle cx="594" cy="478" r="7" fill="#ffffff"/>
+    </g>
+    <g>
+      <circle cx="512" cy="452" r="96" fill="#ffffff" stroke="#4a2a18" stroke-width="7"/>
+      <circle cx="512" cy="452" r="74" fill="none" stroke="#c9a891" stroke-width="4"/>
+      <circle cx="512" cy="452" r="56" fill="none" stroke="#c9a891" stroke-width="4"/>
+      <circle cx="512" cy="452" r="32" fill="#7a4a2e"/>
+      <circle cx="512" cy="452" r="7" fill="#ffffff"/>
+    </g>
+  </g>
+  <!-- crate: side, then front with slats and a handle hole -->
+  <polygon points="672,516 712,490 712,638 672,672" fill="#eadbce" stroke="#4a2a18" stroke-width="7" stroke-linejoin="round"/>
+  <rect x="352" y="516" width="320" height="156" rx="6" fill="#ffffff" stroke="#4a2a18" stroke-width="7"/>
+  <line x1="352" y1="568" x2="672" y2="568" stroke="#4a2a18" stroke-width="6"/>
+  <line x1="352" y1="620" x2="672" y2="620" stroke="#4a2a18" stroke-width="6"/>
+  <rect x="472" y="534" width="80" height="22" rx="11" fill="#4a2a18"/>
+</svg>

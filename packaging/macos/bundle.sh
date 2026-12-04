@@ -16,6 +16,7 @@ lipo -create -output "$app/Contents/MacOS/cratedig" \
     target/aarch64-apple-darwin/release/cratedig \
     target/x86_64-apple-darwin/release/cratedig
 sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+cp packaging/macos/cratedig.icns "$app/Contents/Resources/"
 # Ad-hoc signature: not notarized, but Apple Silicon refuses to run unsigned code.
 codesign --force --deep --sign - "$app"
 ditto -c -k --keepParent "$app" "dist/cratedig-$version-macos-universal.zip"

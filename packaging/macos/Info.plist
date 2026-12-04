@@ -8,6 +8,8 @@
     <string>cratedig</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.nsanchez9009.cratedig</string>
+    <key>CFBundleIconFile</key>
+    <string>cratedig</string>
     <key>CFBundleExecutable</key>
     <string>cratedig</string>
     <key>CFBundlePackageType</key>

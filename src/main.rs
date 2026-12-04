@@ -27,12 +27,19 @@ fn main() -> eframe::Result {
         })
         .collect();
 
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("cratedig")
+        .with_inner_size([960.0, 640.0])
+        .with_min_inner_size([260.0, 320.0])
+        .with_drag_and_drop(true);
+    // macOS takes the icon from the app bundle (sharper than this PNG).
+    if !cfg!(target_os = "macos")
+        && let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png"))
+    {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("cratedig")
-            .with_inner_size([960.0, 640.0])
-            .with_min_inner_size([260.0, 320.0])
-            .with_drag_and_drop(true),
+        viewport,
         // Window size and place, kept with the rest of our data. eframe moves
         // the window back on screen if its monitor is gone.
         persist_window: true,
