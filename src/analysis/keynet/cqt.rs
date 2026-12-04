@@ -125,7 +125,7 @@ fn dot2(y: &[f32], a: &[f32], b: &[f32]) -> (f32, f32) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// The chord `assets/keynet/export.py` analyzed with librosa.
