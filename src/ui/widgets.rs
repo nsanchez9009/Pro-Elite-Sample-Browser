@@ -263,6 +263,24 @@ pub(super) fn edge_tab(ui: &mut Ui, size: Vec2, right: bool) -> egui::Response {
     resp
 }
 
+/// An × that closes the window, for the borderless window.
+pub(super) fn close_button(ui: &mut Ui) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let color = if resp.hovered() {
+            theme::pal().heart
+        } else {
+            theme::pal().dim
+        };
+        let p = ui.painter();
+        let c = rect.center();
+        let stroke = Stroke::new(1.6, color);
+        p.line_segment([c + Vec2::new(-4.5, -4.5), c + Vec2::new(4.5, 4.5)], stroke);
+        p.line_segment([c + Vec2::new(4.5, -4.5), c + Vec2::new(-4.5, 4.5)], stroke);
+    }
+    resp
+}
+
 /// A pushpin; lit while the window is kept on top.
 pub(super) fn pin_button(ui: &mut Ui, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0, 18.0), Sense::click());

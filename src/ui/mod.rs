@@ -34,6 +34,7 @@ const SLIM_BELOW: f32 = 600.0;
 mod bottom_bar;
 mod drag_out;
 mod format;
+mod frame;
 mod list;
 mod platform;
 mod sidebar;
@@ -183,6 +184,9 @@ impl App {
                 Settings::default()
             });
         apply_style(&cc.egui_ctx, settings.theme);
+        if settings.borderless {
+            frame::apply_borderless(&cc.egui_ctx, true);
+        }
         cc.egui_ctx
             .send_viewport_cmd(egui::ViewportCommand::WindowLevel(window_level(settings.pin)));
         let mut preview = Preview::default();
@@ -690,6 +694,7 @@ impl eframe::App for App {
             self.file_list(ui, &mut actions);
         });
         self.widen_tab(&ctx, list.response.rect, &mut actions);
+        self.resize_edges(&ctx);
 
         if self.settings_open {
             self.settings_window(&ctx);

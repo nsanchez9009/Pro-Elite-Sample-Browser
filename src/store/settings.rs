@@ -42,6 +42,8 @@ pub struct Settings {
     /// Window stays above other apps.
     pub pin: bool,
     pub theme: Theme,
+    /// No title bar or frame; dragged by the top bar.
+    pub borderless: bool,
 }
 
 impl Default for Settings {
@@ -52,6 +54,7 @@ impl Default for Settings {
             loop_playback: false,
             pin: false,
             theme: Theme::Dark,
+            borderless: false,
         }
     }
 }
@@ -71,6 +74,7 @@ pub fn load(path: &Path) -> io::Result<Settings> {
             Some(("analyze", v)) => s.analyze = v.trim() != "false",
             Some(("loop", v)) => s.loop_playback = v.trim() == "true",
             Some(("pin", v)) => s.pin = v.trim() == "true",
+            Some(("borderless", v)) => s.borderless = v.trim() == "true",
             Some(("theme", v)) => {
                 s.theme = Theme::ALL
                     .into_iter()
@@ -93,6 +97,7 @@ pub fn save(path: &Path, s: &Settings) -> io::Result<()> {
     text.push_str(&format!("loop={}\n", s.loop_playback));
     text.push_str(&format!("pin={}\n", s.pin));
     text.push_str(&format!("theme={}\n", s.theme.key()));
+    text.push_str(&format!("borderless={}\n", s.borderless));
     store::write_atomic(path, text.as_bytes())
 }
 
@@ -114,6 +119,7 @@ mod tests {
             loop_playback: true,
             pin: true,
             theme: Theme::Light,
+            borderless: true,
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path).unwrap(), s);
@@ -128,6 +134,7 @@ mod tests {
         assert!(!s.loop_playback);
         assert!(!s.pin);
         assert_eq!(s.theme, Theme::Dark);
+        assert!(!s.borderless);
         assert_eq!(s.output_device, None);
     }
 
@@ -138,6 +145,16 @@ mod tests {
         assert_eq!(load(&path).unwrap().theme, Theme::Dark);
         std::fs::write(&path, "theme=light\n").unwrap();
         assert_eq!(load(&path).unwrap().theme, Theme::Light);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn settings_borderless_garbage_is_off() {
+        let path = temp_file("borderless");
+        std::fs::write(&path, "borderless=1\n").unwrap();
+        assert!(!load(&path).unwrap().borderless);
+        std::fs::write(&path, "borderless=true\n").unwrap();
+        assert!(load(&path).unwrap().borderless);
         std::fs::remove_file(path).unwrap();
     }
 

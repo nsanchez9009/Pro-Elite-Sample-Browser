@@ -4,6 +4,7 @@ use super::*;
 
 impl App {
     pub(super) fn bottom_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        self.drag_area(ui);
         ui.add_space(4.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);

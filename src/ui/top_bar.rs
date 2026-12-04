@@ -5,6 +5,7 @@ use super::*;
 
 impl App {
     pub(super) fn top_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        self.drag_area(ui);
         ui.horizontal(|ui| {
             if self.slim {
                 self.scope_menu(ui, actions);
@@ -20,7 +21,7 @@ impl App {
                 (true, false) => 70.0,
                 (false, true) => 360.0,
                 (false, false) => 140.0,
-            };
+            } + if self.settings.borderless { 24.0 } else { 0.0 };
             let edit = TextEdit::singleline(&mut self.search)
                 .id(search_id())
                 .hint_text(SEARCH_HINT)
@@ -41,6 +42,12 @@ impl App {
                 self.visible_dirty = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.settings.borderless {
+                    if close_button(ui).on_hover_text("Close").clicked() {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    ui.add_space(2.0);
+                }
                 if gear_button(ui).on_hover_text("Settings").clicked() {
                     self.settings_open = !self.settings_open;
                     if self.settings_open {
@@ -142,6 +149,7 @@ impl App {
         let mut analyze_changed = false;
         let mut analyze_again = false;
         let mut theme_changed = false;
+        let mut borderless_changed = false;
         egui::Window::new("Settings")
             .open(&mut open)
             .collapsible(false)
@@ -187,6 +195,13 @@ impl App {
                         });
                         ui.end_row();
 
+                        ui.label("Window");
+                        borderless_changed = ui
+                            .checkbox(&mut self.settings.borderless, "Borderless")
+                            .on_hover_text("No title bar. Drag the top bar to move the window.")
+                            .changed();
+                        ui.end_row();
+
                         ui.label("Analysis");
                         analyze_changed = ui
                             .checkbox(&mut self.settings.analyze, "Listen to samples to tag them")
@@ -221,7 +236,10 @@ impl App {
         if theme_changed {
             apply_style(ctx, self.settings.theme);
         }
-        if changed || analyze_changed || theme_changed {
+        if borderless_changed {
+            frame::apply_borderless(ctx, self.settings.borderless);
+        }
+        if changed || analyze_changed || theme_changed || borderless_changed {
             self.save_settings();
         }
     }

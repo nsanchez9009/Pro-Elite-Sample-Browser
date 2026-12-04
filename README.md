@@ -53,12 +53,16 @@ at the top; Pause stops it). Your files are never modified.
 Click the **pin** (next to the gear) to keep cratedig on top of other windows,
 then make it narrow and park it at the side of the screen. Below about 600 px
 wide it switches to a slim layout: the sidebar becomes a button at the top left
-(click it to pick a category or folder), and the Size column is hidden.
-cratedig remembers its size and place. On macOS it can't float over an app
+(click it to pick a category or folder), and the Size column is hidden. The
+little arrow on the right edge widens the window in one click so the folders
+show; click it again to snap back. cratedig remembers its size and place.
+For a cleaner look, turn on **Borderless** in Settings: the title bar goes
+away, you move the window by dragging the top or bottom bar, and the × at the
+top right closes it. On macOS it can't float over an app
 that is in full-screen mode; use a normal (maximized) window for your DAW.
 
 **Settings** (gear icon) picks the audio output device, the theme (Dark, or a
-mid-gray Light), and turns audio analysis on or off.
+mid-gray Light), a borderless window, and turns audio analysis on or off.
 
 ### How tagging works
 
