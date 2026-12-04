@@ -3,7 +3,7 @@
 //! samples, and the merge with what the names say.
 
 use crate::analysis::features::{FEATURE_COUNT, Features};
-use crate::library::naming::{Category, CategorySet, Key, Kind, Mode, NameTags, Tags, names_only};
+use crate::library::naming::{Category, CategorySet, Key, Kind, Mode, NAME_SURE, NameTags, Tags, names_only};
 
 /// What listening to one sample found.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -11,6 +11,8 @@ pub struct AudioResult {
     pub features: Features,
     pub bpm: Option<f32>,
     pub key: Option<Key>,
+    /// How sure `key` is, 0..=254.
+    pub key_conf: u8,
     /// Pitch class (0..12, C = 0) of a clearly pitched one-shot.
     pub note: Option<u8>,
 }
@@ -430,22 +432,27 @@ fn merge(name: &NameTags, audio: &AudioResult, scores: &[f32; 17], (rkind, rconf
             .map(|b| b as u16)
     });
     let tonal = !primary.is_some_and(Category::is_drum_hit);
-    let key = name.key.or_else(|| match kind {
-        Kind::Loop if tonal => audio.key,
-        Kind::OneShot if tonal && audio.features.pitch_clarity >= TONAL_CLARITY => {
-            audio.note.map(|pitch| Key {
+    let clarity = audio.features.pitch_clarity;
+    let (key, key_conf) = match (name.key, kind) {
+        (Some(k), _) => (Some(k), NAME_SURE),
+        (None, Kind::Loop) if tonal => (audio.key, audio.key_conf),
+        (None, Kind::OneShot) if tonal && clarity >= TONAL_CLARITY => {
+            let key = audio.note.map(|pitch| Key {
                 pitch: pitch % 12,
                 mode: Mode::Unspecified,
-            })
+            });
+            (key, (clarity.clamp(0.0, 1.0) * 254.0).round() as u8)
         }
-        _ => None,
-    });
+        _ => (None, 0),
+    };
+    let key_conf = if key.is_some() { key_conf } else { 0 };
     Tags {
         kind,
         primary,
         categories,
         bpm,
         key,
+        key_conf,
     }
 }
 
@@ -487,6 +494,7 @@ mod tests {
             features: f,
             bpm,
             key: None,
+            key_conf: 0,
             note: None,
         }
     }
@@ -634,5 +642,25 @@ mod tests {
         assert_eq!(t.kind, Kind::OneShot);
         assert_eq!(t.bpm, None);
         assert_eq!(t.key.map(|k| (k.pitch, k.mode)), Some((9, Mode::Unspecified)));
+    }
+
+    #[test]
+    fn key_confidence() {
+        let loop_f = feats(&synth::click_loop(120.0, 4));
+        let mut a = audio(loop_f, Some(120.0));
+        a.key = Some(Key {
+            pitch: 2,
+            mode: Mode::Minor,
+        });
+        a.key_conf = 180;
+        // A key in the name is sure, and wins over the audio.
+        let t = combine(&name_tags("Loops/Pad_Am_120bpm.wav"), Some(&a), None);
+        assert_eq!((t.key.map(|k| k.pitch), t.key_conf), (Some(9), NAME_SURE));
+        // Otherwise a tonal loop takes the audio's key and confidence.
+        let t = combine(&name_tags("Loops/Pad_120bpm.wav"), Some(&a), None);
+        assert_eq!((t.key.map(|k| k.pitch), t.key_conf), (Some(2), 180));
+        // Drums get no key.
+        let t = combine(&name_tags("Loops/Kick_Loop_120bpm.wav"), Some(&a), None);
+        assert_eq!((t.key, t.key_conf), (None, 0));
     }
 }

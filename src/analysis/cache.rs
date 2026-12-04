@@ -6,7 +6,7 @@
 //!   "CDAN" u32:format u32:ANALYSIS_VERSION
 //!   u32:roots { str:path }*
 //!   u32:records { u16:root u64:size u64:mtime [u8; FEATURE_COUNT]:features
-//!                 u16:bpm_x10 u8:key u8:note str:rel_path }*
+//!                 u16:bpm_x10 u8:key u8:key_conf u8:note str:rel_path }*
 //!   str = u32:len + UTF-8 bytes
 
 use std::io;
@@ -19,13 +19,13 @@ use crate::store::binary::{Reader, invalid, put_str, put_u32};
 
 /// Bump whenever `extract`, tempo or key detection changes what they output:
 /// an old cache is then dropped and everything is analyzed again.
-pub const ANALYSIS_VERSION: u32 = 3;
+pub const ANALYSIS_VERSION: u32 = 4;
 
 const MAGIC: &[u8; 4] = b"CDAN";
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 /// "Nothing" for the one-byte key and note fields.
 pub const NONE: u8 = 255;
-const RECORD_MIN: usize = 2 + 8 + 8 + FEATURE_COUNT + 2 + 1 + 1 + 4;
+const RECORD_MIN: usize = 2 + 8 + 8 + FEATURE_COUNT + 2 + 1 + 1 + 1 + 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
@@ -38,16 +38,19 @@ pub struct Record {
     pub bpm_x10: u16,
     /// Pitch + 12 × (0 major, 1 minor, 2 unspecified); `NONE` = none.
     pub key: u8,
+    /// How sure the audio key is, 0..=254.
+    pub key_conf: u8,
     /// Pitch class of a pitched one-shot; `NONE` = none.
     pub note: u8,
 }
 
-/// What analysis found about one file, in FEATURE_COUNT + 4 bytes.
+/// What analysis found about one file, in FEATURE_COUNT + 5 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Packed {
     pub features: [u8; FEATURE_COUNT],
     pub bpm_x10: u16,
     pub key: u8,
+    pub key_conf: u8,
     pub note: u8,
 }
 
@@ -66,6 +69,7 @@ impl Packed {
                 };
                 k.pitch % 12 + 12 * mode
             }),
+            key_conf: a.key_conf,
             note: a.note.map_or(NONE, |n| n % 12),
         }
     }
@@ -78,6 +82,7 @@ impl Packed {
                 pitch: self.key % 12,
                 mode: [Mode::Major, Mode::Minor, Mode::Unspecified][usize::from(self.key / 12)],
             }),
+            key_conf: self.key_conf,
             note: (self.note < 12).then_some(self.note),
         }
     }
@@ -93,6 +98,7 @@ impl Record {
             features: p.features,
             bpm_x10: p.bpm_x10,
             key: p.key,
+            key_conf: p.key_conf,
             note: p.note,
         }
     }
@@ -102,6 +108,7 @@ impl Record {
             features: self.features,
             bpm_x10: self.bpm_x10,
             key: self.key,
+            key_conf: self.key_conf,
             note: self.note,
         }
     }
@@ -209,8 +216,7 @@ pub fn encode(roots: &[PathBuf], records: &[Record]) -> Vec<u8> {
         b.extend_from_slice(&r.mtime.to_le_bytes());
         b.extend_from_slice(&r.features);
         b.extend_from_slice(&r.bpm_x10.to_le_bytes());
-        b.push(r.key);
-        b.push(r.note);
+        b.extend_from_slice(&[r.key, r.key_conf, r.note]);
         put_str(&mut b, &r.rel_path);
     }
     b
@@ -238,7 +244,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<(Vec<PathBuf>, Vec<Record>)> {
         let mtime = u64::from_le_bytes(r.array()?);
         let features = r.array()?;
         let bpm_x10 = u16::from_le_bytes(r.array()?);
-        let [key, note] = r.array()?;
+        let [key, key_conf, note] = r.array()?;
         let rel_path = r.str()?.to_owned();
         records.push(Record {
             root,
@@ -248,6 +254,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<(Vec<PathBuf>, Vec<Record>)> {
             features,
             bpm_x10,
             key,
+            key_conf,
             note,
         });
     }
@@ -272,6 +279,7 @@ mod tests {
             features: [i as u8; FEATURE_COUNT],
             bpm_x10: if i.is_multiple_of(3) { 0 } else { 1200 + i as u16 },
             key: if i.is_multiple_of(2) { NONE } else { 9 + 12 },
+            key_conf: (i * 40) as u8,
             note: NONE,
         }
     }
@@ -297,6 +305,10 @@ mod tests {
         assert!(decode(&bytes).is_err());
         let mut bytes = encode(&roots(), &[record(1)]);
         bytes[0] = b'X';
+        assert!(decode(&bytes).is_err());
+        // The layout before key confidence.
+        let mut bytes = encode(&roots(), &[record(1)]);
+        bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
         assert!(decode(&bytes).is_err());
     }
 
@@ -361,6 +373,7 @@ mod tests {
                 pitch: 9,
                 mode: Mode::Minor,
             }),
+            key_conf: 200,
             note: Some(9),
         };
         let r = Record::from_packed((1, "a/b.wav", 5, 6), Packed::new(&audio));
@@ -370,11 +383,12 @@ mod tests {
             (1, "a/b.wav", 5, 6)
         );
         assert_eq!(back.bpm, Some(121.6));
-        assert_eq!(back.key, audio.key);
+        assert_eq!((back.key, back.key_conf), (audio.key, 200));
         assert_eq!(back.note, Some(9));
         let none = Packed::new(&AudioResult {
             bpm: None,
             key: None,
+            key_conf: 0,
             note: None,
             ..audio
         })

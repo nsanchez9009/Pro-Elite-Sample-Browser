@@ -19,7 +19,12 @@ pub struct Tags {
     pub categories: CategorySet,
     pub bpm: Option<u16>,
     pub key: Option<Key>,
+    /// How sure `key` is: `NAME_SURE` when the name says it, else 0..=254.
+    pub key_conf: u8,
 }
+
+/// `Tags::key_conf` of a key read from the name.
+pub const NAME_SURE: u8 = 255;
 
 /// A set of categories, one bit each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -467,6 +472,7 @@ pub fn names_only(n: &NameTags) -> Tags {
         categories,
         bpm: n.bpm,
         key: n.key,
+        key_conf: if n.key.is_some() { NAME_SURE } else { 0 },
     }
 }
 

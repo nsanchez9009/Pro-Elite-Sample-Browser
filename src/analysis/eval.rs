@@ -325,3 +325,87 @@ fn eval_analyze() {
     let secs = started.elapsed().as_secs_f64();
     println!("{total} files in {secs:.0} s: {:.0} files/s", total as f64 / secs);
 }
+
+/// Raw audio keys (before KEY_MIN_CONF) of loops whose name gives a key and of
+/// drum loops, as TSV in CRATEDIG_KEY_DUMP: for checking KeyNet and picking
+/// KEY_MIN_CONF.
+#[test]
+#[ignore]
+fn dump_keys() {
+    use std::io::Write;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let dir = PathBuf::from(std::env::var_os("CRATEDIG_EVAL_DIR").expect("set CRATEDIG_EVAL_DIR"));
+    let out = PathBuf::from(std::env::var_os("CRATEDIG_KEY_DUMP").expect("set CRATEDIG_KEY_DUMP"));
+    let scan =
+        crate::library::scan::scan(std::slice::from_ref(&dir), &[], &AtomicBool::new(false)).expect("scan");
+    let items: Vec<(String, &str, Option<crate::library::naming::Key>)> = scan
+        .entries
+        .into_iter()
+        .filter_map(|e| {
+            let n = name_tags(&e.rel_path);
+            let file = e.rel_path.rsplit('/').next().unwrap_or_default().to_lowercase();
+            let drum = ["drum", "beat", "break", "top loop", "perc"]
+                .iter()
+                .any(|w| file.contains(w));
+            match (n.key, n.kind) {
+                (Some(k), _) => Some((e.rel_path, "named", Some(k))),
+                (None, Kind::Loop) if drum => Some((e.rel_path, "drum", None)),
+                _ => None,
+            }
+        })
+        .collect();
+    println!("{} files", items.len());
+    let next = AtomicUsize::new(0);
+    let rows = Mutex::new(Vec::new());
+    let started = std::time::Instant::now();
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+            s.spawn(|| {
+                let mut mono = Vec::new();
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((rel, what, named)) = items.get(i) else {
+                        break;
+                    };
+                    let path = dir.join(rel);
+                    let Ok(rate) = crate::audio::decode_mono_into(&path, super::MAX_LISTEN, &mut mono) else {
+                        continue;
+                    };
+                    let secs = mono.len() as f32 / rate as f32;
+                    let (p, m, conf) = super::keynet::key(&mono, rate)
+                        .map_or((-1, "none".into(), 0.0), |(k, c)| {
+                            (i32::from(k.pitch), format!("{:?}", k.mode), c)
+                        });
+                    let (np, nm) = named.map_or((-1, "none".into()), |k| {
+                        (i32::from(k.pitch), format!("{:?}", k.mode))
+                    });
+                    rows.lock().unwrap().push(format!(
+                        "{}\t{what}\t{np}\t{nm}\t{p}\t{m}\t{conf:.4}\t{secs:.2}",
+                        path.display()
+                    ));
+                    if i.is_multiple_of(1000) {
+                        println!("{i}/{}", items.len());
+                    }
+                }
+            });
+        }
+    });
+    let rows = rows.into_inner().unwrap();
+    let secs = started.elapsed().as_secs_f64();
+    println!(
+        "{} files in {secs:.0} s: {:.0} files/s",
+        rows.len(),
+        rows.len() as f64 / secs
+    );
+    let mut f = std::fs::File::create(out).expect("create dump");
+    writeln!(
+        f,
+        "path\twhat\tname_pitch\tname_mode\tnet_pitch\tnet_mode\tnet_conf\tsecs"
+    )
+    .unwrap();
+    for r in rows {
+        writeln!(f, "{r}").unwrap();
+    }
+}

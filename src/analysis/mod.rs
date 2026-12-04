@@ -288,16 +288,16 @@ fn listen(path: &Path, mono: &mut Vec<f32>, decoded: &AtomicUsize) -> Option<Pac
     decoded.fetch_add(1, Ordering::Relaxed);
     let features = features::extract(mono, rate);
     let (bpm, key) = if wants_tempo(&features) {
-        tempo::tempo_and_key(mono, rate)
+        (tempo::tempo(mono, rate), keynet::key(mono, rate))
     } else {
         (None, None)
     };
+    let key = key.filter(|&(_, conf)| conf >= keynet::KEY_MIN_CONF);
     Some(Packed::new(&AudioResult {
         features,
         bpm: bpm.map(|b| tempo::snap_bpm(b, features.duration_s)),
-        key: key
-            .filter(|&(_, margin)| margin >= tempo::KEY_MIN_MARGIN)
-            .map(|(k, _)| k),
+        key: key.map(|(k, _)| k),
+        key_conf: key.map_or(0, |(_, conf)| (conf.clamp(0.0, 1.0) * 254.0).round() as u8),
         note: (features.pitch_clarity >= NOTE_CLARITY)
             .then(|| tempo::note_from_f0(features.f0_hz))
             .flatten(),
@@ -790,6 +790,7 @@ mod tests {
             features: [7; features::FEATURE_COUNT],
             bpm_x10: 0,
             key: cache::NONE,
+            key_conf: 0,
             note: cache::NONE,
         };
         let file = dir.join("analysis.bin");

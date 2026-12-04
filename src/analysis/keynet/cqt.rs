@@ -106,20 +106,24 @@ pub fn log_cqt(mono: &[f32], rate: u32) -> Option<(Vec<f32>, usize)> {
 /// Two dot products of `y` at once, in eight lanes so the compiler can
 /// vectorize them.
 fn dot2(y: &[f32], a: &[f32], b: &[f32]) -> (f32, f32) {
+    let n = y.len().min(a.len()).min(b.len());
+    let ((yc, yt), (ac, at), (bc, bt)) = (
+        y[..n].as_chunks::<8>(),
+        a[..n].as_chunks::<8>(),
+        b[..n].as_chunks::<8>(),
+    );
     let (mut sa, mut sb) = ([0.0_f32; 8], [0.0_f32; 8]);
-    let mut chunks = y.chunks_exact(8).zip(a.chunks_exact(8).zip(b.chunks_exact(8)));
-    for (y, (a, b)) in chunks.by_ref() {
+    for ((y, a), b) in yc.iter().zip(ac).zip(bc) {
         for i in 0..8 {
             sa[i] += y[i] * a[i];
             sb[i] += y[i] * b[i];
         }
     }
-    let tail = y.len() - y.len() % 8;
     let mut ra: f32 = sa.iter().sum();
     let mut rb: f32 = sb.iter().sum();
-    for i in tail..y.len() {
-        ra += y[i] * a[i];
-        rb += y[i] * b[i];
+    for ((y, a), b) in yt.iter().zip(at).zip(bt) {
+        ra += y * a;
+        rb += y * b;
     }
     (ra, rb)
 }
@@ -151,8 +155,10 @@ pub(super) mod tests {
 
     pub(crate) fn fixture(bytes: &[u8]) -> Vec<f32> {
         bytes
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| f32::from_le_bytes(b))
             .collect()
     }
 

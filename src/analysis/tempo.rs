@@ -1,12 +1,7 @@
-//! Tempo and key of loops (via the `bpm-key` crate) and the root note of
-//! pitched one-shots.
+//! Tempo of loops (via the `bpm-key` crate) and the root note of pitched
+//! one-shots.
 
 use bpm_key::{Analysis, Config};
-
-use crate::library::naming::{Key, Mode};
-
-/// Keys whose lead over the runner-up is smaller than this are guesses.
-pub const KEY_MIN_MARGIN: f32 = 0.15;
 
 /// Loops are usually cut to whole bars; these are the tempos to snap to.
 const SNAP_RANGE: std::ops::RangeInclusive<f32> = 70.0..=180.0;
@@ -15,11 +10,9 @@ const SNAP_TOLERANCE: f32 = 0.02;
 /// Audio shorter than this is repeated before tempo detection.
 const MIN_TEMPO_S: f32 = 8.0;
 
-/// Tempo in BPM, and key with its margin of confidence.
-pub fn tempo_and_key(mono: &[f32], rate: u32) -> (Option<f32>, Option<(Key, f32)>) {
-    let Ok(cfg) = Config::builder().only([Analysis::Tempo, Analysis::Key]).build() else {
-        return (None, None);
-    };
+/// Tempo in BPM.
+pub fn tempo(mono: &[f32], rate: u32) -> Option<f32> {
+    let cfg = Config::builder().only([Analysis::Tempo]).build().ok()?;
     // bpm-key needs about six seconds; a loop repeats seamlessly, so play it
     // a few times over, as a DAW would.
     let tiled: Vec<f32>;
@@ -30,24 +23,8 @@ pub fn tempo_and_key(mono: &[f32], rate: u32) -> (Option<f32>, Option<(Key, f32)
     } else {
         mono
     };
-    let Ok(f) = bpm_key::analyze(mono, 1, rate, &cfg) else {
-        return (None, None);
-    };
-    let bpm = f.tempo.map(|t| t.bpm).filter(|b| b.is_finite() && *b > 0.0);
-    let key = f.key.map(|k| {
-        let mode = match k.key.mode {
-            bpm_key::Mode::Major => Mode::Major,
-            bpm_key::Mode::Minor => Mode::Minor,
-        };
-        (
-            Key {
-                pitch: k.key.tonic.index(),
-                mode,
-            },
-            k.margin,
-        )
-    });
-    (bpm, key)
+    let f = bpm_key::analyze(mono, 1, rate, &cfg).ok()?;
+    f.tempo.map(|t| t.bpm).filter(|b| b.is_finite() && *b > 0.0)
 }
 
 /// `detected` moved to the nearest tempo at which the clip is a whole number
@@ -107,8 +84,10 @@ mod tests {
     #[test]
     fn detects_click_loop_tempo() {
         let x = synth::click_loop(120.0, 4);
-        let (bpm, _) = tempo_and_key(&x, synth::RATE);
-        let bpm = snap_bpm(bpm.expect("a tempo"), x.len() as f32 / synth::RATE as f32);
+        let bpm = snap_bpm(
+            tempo(&x, synth::RATE).expect("a tempo"),
+            x.len() as f32 / synth::RATE as f32,
+        );
         assert!((bpm - 120.0).abs() <= 2.4, "{bpm}");
     }
 
@@ -117,73 +96,11 @@ mod tests {
         // One bar: shorter than the six seconds bpm-key needs on its own.
         for bpm in [90.0, 140.0, 174.0] {
             let x = synth::click_loop(bpm, 1);
-            let (got, _) = tempo_and_key(&x, synth::RATE);
-            let got = snap_bpm(got.expect("a tempo"), x.len() as f32 / synth::RATE as f32);
+            let got = snap_bpm(
+                tempo(&x, synth::RATE).expect("a tempo"),
+                x.len() as f32 / synth::RATE as f32,
+            );
             assert!((got - bpm).abs() <= 0.02 * bpm, "{bpm}: {got}");
         }
-    }
-
-    #[test]
-    fn drum_loops_have_no_clear_key_but_chords_do() {
-        let r = synth::RATE as f32;
-        let pattern = |bpm: f32, bars: usize| {
-            let step = 60.0 / bpm / 4.0;
-            let mut out = vec![0.0_f32; (step * 16.0 * bars as f32 * r) as usize];
-            let len = out.len();
-            let mut put = |hit: &[f32], s: usize| {
-                let start = ((s as f32 * step * r) as usize).min(len);
-                for (o, h) in out[start..].iter_mut().zip(hit) {
-                    *o += h;
-                }
-            };
-            for bar in 0..bars {
-                for s in (0..16).step_by(2) {
-                    put(&synth::hat(), bar * 16 + s);
-                }
-                put(&synth::kick(), bar * 16);
-                put(&synth::kick(), bar * 16 + 8);
-            }
-            out
-        };
-        for bpm in [90.0, 120.0, 140.0, 170.0] {
-            for bars in [1, 2, 4] {
-                let margin = tempo_and_key(&pattern(bpm, bars), synth::RATE)
-                    .1
-                    .map_or(0.0, |k| k.1);
-                assert!(margin < KEY_MIN_MARGIN, "{bpm} BPM, {bars} bars: {margin}");
-            }
-        }
-        for chord in [[220.0_f32, 261.63, 329.63], [261.63, 329.63, 392.0]] {
-            let x: Vec<f32> = (0..(4.0 * r) as usize)
-                .map(|i| {
-                    let t = i as f32 / r;
-                    let tone: f32 = chord.iter().map(|f| (std::f32::consts::TAU * f * t).sin()).sum();
-                    0.25 * (-(t % 0.5) / 0.2).exp() * tone
-                })
-                .collect();
-            let margin = tempo_and_key(&x, synth::RATE).1.expect("a key").1;
-            assert!(margin >= KEY_MIN_MARGIN, "{chord:?}: {margin}");
-        }
-    }
-
-    #[test]
-    fn detects_a_minor_chord_loop() {
-        let rate = synth::RATE as f32;
-        let beat = 0.5;
-        let x: Vec<f32> = (0..(8.0 * rate) as usize)
-            .map(|i| {
-                let t = i as f32 / rate;
-                let env = (-(t % beat) / 0.2).exp();
-                let chord: f32 = [220.0_f32, 261.63, 329.63]
-                    .iter()
-                    .map(|f| (std::f32::consts::TAU * f * t).sin())
-                    .sum();
-                0.25 * env * chord
-            })
-            .collect();
-        let (_, key) = tempo_and_key(&x, synth::RATE);
-        let (key, margin) = key.expect("a key");
-        assert!(key.pitch == 9 || key.pitch == 0, "{key:?} {margin}");
-        assert!(tempo_and_key(&[], synth::RATE).1.is_none());
     }
 }

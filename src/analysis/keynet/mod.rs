@@ -48,6 +48,8 @@ const MAJOR_TONICS: [u8; 12] = [11, 6, 1, 8, 3, 10, 5, 0, 7, 2, 9, 4];
 
 /// Audio shorter than this is repeated first, as a DAW loops it.
 const MIN_SECONDS: usize = 16;
+/// Audio keys less sure than this are guesses and are dropped.
+pub const KEY_MIN_CONF: f32 = 0.2;
 /// The network's pools need at least this many frames.
 const MIN_FRAMES: usize = 8;
 
@@ -62,9 +64,7 @@ struct Layer {
 fn layers() -> &'static [Layer] {
     static LAYERS_: OnceLock<Vec<Layer>> = OnceLock::new();
     LAYERS_.get_or_init(|| {
-        let mut floats = WEIGHTS
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let mut floats = WEIGHTS.as_chunks::<4>().0.iter().map(|&b| f32::from_le_bytes(b));
         LAYERS
             .iter()
             .map(|&(cin, cout, k)| Layer {
@@ -222,6 +222,7 @@ fn max_pool(x: &Tensor) -> Tensor {
 mod tests {
     use super::cqt::tests::{chord, fixture};
     use super::*;
+    use crate::analysis::features::synth;
 
     #[test]
     fn logits_match_torch() {
@@ -246,5 +247,76 @@ mod tests {
         assert!(key(&[], 44_100).is_none());
         // Very short audio is repeated, so it still gets an answer.
         assert!(key(&[0.2; 2_000], 44_100).is_some());
+    }
+
+    #[test]
+    fn drum_loops_have_no_clear_key_but_chords_do() {
+        let r = synth::RATE as f32;
+        let pattern = |bpm: f32, bars: usize| {
+            let step = 60.0 / bpm / 4.0;
+            let mut out = vec![0.0_f32; (step * 16.0 * bars as f32 * r) as usize];
+            let len = out.len();
+            let mut put = |hit: &[f32], s: usize| {
+                let start = ((s as f32 * step * r) as usize).min(len);
+                for (o, h) in out[start..].iter_mut().zip(hit) {
+                    *o += h;
+                }
+            };
+            for bar in 0..bars {
+                for s in (0..16).step_by(2) {
+                    put(&synth::hat(), bar * 16 + s);
+                }
+                put(&synth::kick(), bar * 16);
+                put(&synth::kick(), bar * 16 + 8);
+            }
+            out
+        };
+        for bpm in [90.0, 120.0, 140.0, 170.0] {
+            for bars in [1, 2, 4] {
+                let conf = key(&pattern(bpm, bars), synth::RATE).map_or(0.0, |k| k.1);
+                assert!(conf < KEY_MIN_CONF, "{bpm} BPM, {bars} bars: {conf}");
+            }
+        }
+        // Plucked triads over their root, with overtones like a real instrument.
+        for (want, chord) in [
+            (9, [110.0_f32, 220.0, 261.63, 329.63]),
+            (0, [130.81, 261.63, 329.63, 392.0]),
+        ] {
+            let x: Vec<f32> = (0..(4.0 * r) as usize)
+                .map(|i| {
+                    let t = i as f32 / r;
+                    let tone: f32 = chord
+                        .iter()
+                        .flat_map(|f| {
+                            (1..=4).map(move |h| (std::f32::consts::TAU * f * h as f32 * t).sin() / h as f32)
+                        })
+                        .sum();
+                    0.15 * (-(t % 0.5) / 0.2).exp() * tone
+                })
+                .collect();
+            let (k, conf) = key(&x, synth::RATE).expect("a key");
+            assert!(k.pitch == want || k.relative().pitch == want, "{chord:?}: {k:?}");
+            assert!(conf >= KEY_MIN_CONF, "{chord:?}: {conf}");
+        }
+    }
+
+    #[test]
+    fn detects_a_minor_chord_loop() {
+        let rate = synth::RATE as f32;
+        let beat = 0.5;
+        let x: Vec<f32> = (0..(8.0 * rate) as usize)
+            .map(|i| {
+                let t = i as f32 / rate;
+                let env = (-(t % beat) / 0.2).exp();
+                let chord: f32 = [220.0_f32, 261.63, 329.63]
+                    .iter()
+                    .map(|f| (std::f32::consts::TAU * f * t).sin())
+                    .sum();
+                0.25 * env * chord
+            })
+            .collect();
+        let (k, conf) = key(&x, synth::RATE).expect("a key");
+        assert!(k.pitch == 9 || k.pitch == 0, "{k:?} {conf}");
+        assert!(conf >= KEY_MIN_CONF, "{conf}");
     }
 }
