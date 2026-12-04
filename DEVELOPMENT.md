@@ -1,7 +1,7 @@
-# Contributing
+# Development
 
-Bug reports, ideas and pull requests are welcome. For anything bigger than a
-small fix, open an issue first so we can agree on the approach.
+Notes for working on the code. This is a one-person project and doesn't take
+outside contributions; you're welcome to fork it under the license.
 
 ## Ground rules
 
@@ -12,7 +12,7 @@ small fix, open an issue first so we can agree on the approach.
   builds and tests all three.
 - **Simple UI.** It's a browser, not a DAW. Features earn their place.
 
-## Before opening a pull request
+## Before committing
 
 ```sh
 cargo fmt
@@ -66,5 +66,3 @@ as "Pro Elite Sample Browser Dev" in `~/Applications` and opens it, for trying c
 
 The icon's source is `packaging/icon/icon.png`; after changing it, run
 `packaging/icon/build.sh` (on a Mac) and commit the icon files it writes.
-
-By contributing you agree your work is licensed under GPL-3.0-or-later.

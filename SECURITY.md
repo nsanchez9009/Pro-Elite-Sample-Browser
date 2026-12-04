@@ -19,7 +19,7 @@ hangs it, or makes it read or write outside what it should.
 - Audio files and cache files are treated as untrusted: malformed input is
   rejected or skipped, never trusted, and tests feed damaged files to the
   readers.
-- Every pull request runs the tests on macOS, Windows and Linux, and checks
+- Every push runs the tests on macOS, Windows and Linux, and checks
   all dependencies for known vulnerabilities and license problems
   (`deny.toml`). Dependabot proposes updates weekly.
 - Release builds are made by GitHub Actions from a tagged commit, only after

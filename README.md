@@ -104,9 +104,12 @@ You can pass sample folders on the command line to add them to Places:
 Dragging samples into other apps works on macOS and Windows; on Linux it isn't
 supported yet.
 
-## Contributing
+## Contributions
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+This is a personal project, so it doesn't take pull requests, issues or
+feature requests. The code is open source: read it, build it, or fork it and
+make your own version under the license below. Notes on the code are in
+[DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## License
 
