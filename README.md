@@ -8,7 +8,7 @@ preview instantly, and drag files straight into FL Studio (or any DAW).
 - ~150k samples: search in a few milliseconds, ~20 MB of index in memory
 - No work when idle: redraws only on input, audio device closes after 20 s of silence
 - Tags (One Shot / Loop, Kick / Snare / ..., BPM, key) guessed from file and folder names
-- Color labels, folder tree, sort by name or size
+- Favorites (click the heart on a row; the heart chip shows only favorites), folder tree, sort by name or size
 - Formats: WAV, AIFF, FLAC, MP3, OGG
 
 ## Build and run
@@ -32,7 +32,7 @@ You can also drop a folder onto the window. The built app is
 | Cmd+F (Ctrl+F) | Search |
 | Esc | Clear the search |
 
-Right-click a sample for color labels, Show in Finder and Copy Path.
+Right-click a sample to add it to Favorites, Show in Finder or Copy Path.
 Right-click a place to remove it (files are never touched).
 
 ## Where data lives
@@ -48,7 +48,7 @@ Right-click a place to remove it (files are never touched).
 | `src/library.rs` | In-memory index: path arena, folder ranges, search, sort |
 | `src/scan.rs` | Folder walking, cache file, background indexer |
 | `src/audio.rs` | Decoding, waveform peaks, playback |
-| `src/labels.rs` | Color labels |
+| `src/favorites.rs` | Favorites (hearts) |
 | `src/drag_out.rs` | Dragging files into other apps (macOS, Windows) |
 | `src/app.rs` | The window |
 

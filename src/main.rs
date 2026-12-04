@@ -9,7 +9,7 @@ mod analysis;
 mod app;
 mod audio;
 mod drag_out;
-mod labels;
+mod favorites;
 mod library;
 mod naming;
 mod scan;

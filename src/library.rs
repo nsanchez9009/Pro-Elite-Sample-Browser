@@ -9,7 +9,6 @@ use std::cmp::Ordering;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use crate::labels::Label;
 use crate::naming::{self, Category, CategorySet, Group, Kind, Tags};
 
 pub type SampleId = u32;
@@ -58,7 +57,6 @@ pub enum Scope {
     Group(Group),
     Kind(Kind),
     Folder(FolderId),
-    Label(Label),
 }
 
 /// Narrows a listing by tag, on top of the sidebar scope and the search.
@@ -68,11 +66,13 @@ pub struct TagFilter {
     /// The chosen categories; none chosen = any.
     categories: CategorySet,
     pub kind: Option<Kind>,
+    /// Hearted samples only.
+    pub favorites: bool,
 }
 
 impl TagFilter {
     pub const fn is_empty(self) -> bool {
-        self.categories.is_empty() && self.kind.is_none()
+        self.categories.is_empty() && self.kind.is_none() && !self.favorites
     }
 
     pub const fn has(self, c: Category) -> bool {
@@ -108,6 +108,7 @@ impl TagFilter {
 pub struct TagCounts {
     categories: [u32; Category::ALL.len()],
     kinds: [u32; 3],
+    favorites: u32,
 }
 
 impl TagCounts {
@@ -117,6 +118,10 @@ impl TagCounts {
 
     pub const fn kind(&self, k: Kind) -> u32 {
         self.kinds[kind_index(k)]
+    }
+
+    pub const fn favorites(&self) -> u32 {
+        self.favorites
     }
 }
 
@@ -141,7 +146,7 @@ pub struct Library {
     root_folders: Vec<FolderId>,
     /// `name_rank[id]` = position of sample `id` in file-name order.
     name_rank: Vec<u32>,
-    labels: Vec<Option<Label>>,
+    favorites: Vec<bool>,
     group_counts: [u32; Group::ALL.len()],
     kind_counts: [u32; 3],
 }
@@ -192,7 +197,7 @@ impl Library {
 
         lib.build_folders(&roots);
         lib.build_name_rank();
-        lib.labels = vec![None; lib.samples.len()];
+        lib.favorites = vec![false; lib.samples.len()];
         lib.roots = roots;
         lib.online = online;
         lib
@@ -304,7 +309,6 @@ impl Library {
                 Scope::All | Scope::Folder(_) => true,
                 Scope::Group(g) => s.tags.categories.iter().any(|c| c.group() == g),
                 Scope::Kind(k) => s.tags.kind == k,
-                Scope::Label(l) => self.labels[id as usize] == Some(l),
             };
             in_scope && {
                 let name = self.name_lower(id);
@@ -322,16 +326,22 @@ impl Library {
         let mut counts = TagCounts::default();
         ids.retain(|&id| {
             let tags = self.samples[id as usize].tags;
+            let hearted = self.favorites[id as usize];
             let (category_ok, kind_ok) = (filter.category_ok(tags), filter.kind_ok(tags));
-            if kind_ok {
+            let favorite_ok = !filter.favorites || hearted;
+            // Each chip counts what it would show: every other filter applies.
+            if kind_ok && favorite_ok {
                 for c in tags.categories.iter() {
                     counts.categories[c as usize] += 1;
                 }
             }
-            if category_ok {
+            if category_ok && favorite_ok {
                 counts.kinds[kind_index(tags.kind)] += 1;
             }
-            category_ok && kind_ok
+            if category_ok && kind_ok && hearted {
+                counts.favorites += 1;
+            }
+            category_ok && kind_ok && favorite_ok
         });
         counts
     }
@@ -433,16 +443,12 @@ impl Library {
         (s.root, self.rel_path(id), s.size, s.mtime)
     }
 
-    pub fn label(&self, id: SampleId) -> Option<Label> {
-        self.labels[id as usize]
+    pub fn is_favorite(&self, id: SampleId) -> bool {
+        self.favorites[id as usize]
     }
 
-    pub fn set_label(&mut self, id: SampleId, label: Option<Label>) {
-        self.labels[id as usize] = label;
-    }
-
-    pub fn label_count(&self, label: Label) -> usize {
-        self.labels.iter().filter(|l| **l == Some(label)).count()
+    pub fn set_favorite(&mut self, id: SampleId, on: bool) {
+        self.favorites[id as usize] = on;
     }
 
     pub fn group_count(&self, group: Group) -> u32 {
@@ -734,14 +740,40 @@ mod tests {
     }
 
     #[test]
-    fn labels_scope() {
+    fn favorites_filter_and_count() {
         let mut lib = sample_lib();
-        let id = lib.find(Path::new("/lib/two/Vocals/Vox Am.wav")).unwrap();
-        lib.set_label(id, Some(Label::Green));
-        let mut out = Vec::new();
-        lib.query(Scope::Label(Label::Green), "", &mut out);
-        assert_eq!(out, [id]);
-        assert_eq!(lib.label_count(Label::Green), 1);
+        let vox = lib.find(Path::new("/lib/two/Vocals/Vox Am.wav")).unwrap();
+        let kick = lib.find(Path::new("/lib/one/Pack A/Kicks/Kick 2.wav")).unwrap();
+        lib.set_favorite(vox, true);
+        lib.set_favorite(kick, true);
+        assert!(lib.is_favorite(vox));
+        let mut ids = Vec::new();
+        lib.query(Scope::All, "", &mut ids);
+        let mut filter = TagFilter {
+            favorites: true,
+            ..TagFilter::default()
+        };
+        assert!(!filter.is_empty());
+        let counts = lib.filter_tags(&mut ids, filter);
+        ids.sort_unstable();
+        let mut want = vec![vox, kick];
+        want.sort_unstable();
+        assert_eq!(ids, want);
+        assert_eq!(counts.favorites(), 2);
+        assert_eq!(
+            counts.category(Category::Kick),
+            1,
+            "category counts respect the heart"
+        );
+
+        // The heart's own count ignores the heart, like other chips.
+        filter = TagFilter::default();
+        filter.only(Category::Kick);
+        lib.query(Scope::All, "", &mut ids);
+        let counts = lib.filter_tags(&mut ids, filter);
+        assert_eq!(counts.favorites(), 1);
+        lib.set_favorite(kick, false);
+        assert!(!lib.is_favorite(kick));
     }
 
     #[test]
@@ -898,7 +930,7 @@ mod perf {
             + lib.names_lower.len()
             + lib.samples.len() * std::mem::size_of::<Sample>()
             + lib.name_rank.len() * 4
-            + lib.labels.len();
+            + lib.favorites.len();
         println!("approx index memory: {:.1} MB", bytes as f64 / 1e6);
     }
 }

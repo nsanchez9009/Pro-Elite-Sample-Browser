@@ -6,7 +6,7 @@ An open-source sample browser for the owner's own sample library, so FL Studio
 preview instantly, drag into the DAW. Will be published on GitHub.
 
 ## Owner's requirements (decided, don't revisit)
-- Looks basically like Ableton's browser: sidebar with color labels, Library
+- Looks basically like Ableton's browser: sidebar with Library
   categories, Places (folders); plain Name/Size list; tags + thin waveform at the
   bottom. Super basic, no extra features.
 - Uses almost no resources; super optimized and fast. Rust + egui (eframe, glow).
@@ -15,7 +15,7 @@ preview instantly, drag into the DAW. Will be published on GitHub.
 
 ## Status (v1 written in a cloud session, Dec 2026)
 - Done: indexing + cache, filename tagging, search/filters/sort, folder tree,
-  color labels, preview playback, waveform, keyboard nav, drag-out.
+  favorites (hearts; replaced color labels, Dec 2026), preview playback, waveform, keyboard nav, drag-out.
 - Verified on Linux: 31 tests pass, clippy clean, UI exercised under Xvfb,
   0% idle CPU. 155k-file benchmark: search 1–5 ms, ~19 MB index.
 - NOT yet verified on macOS: audio playback (rodio/CoreAudio) and dragging
@@ -43,7 +43,7 @@ preview instantly, drag into the DAW. Will be published on GitHub.
   (shows cache first, rescans, keeps entries of offline roots)
 - `src/audio.rs`: symphonia decode on a worker thread, peaks, rodio playback;
   audio device closes after 20 s idle
-- `src/labels.rs`, `src/store.rs`: color labels, places, atomic writes
+- `src/favorites.rs`, `src/store.rs`: favorites (seeded once from old labels.tsv), places, atomic writes
 - `src/app.rs`: the UI (actions collected during drawing, applied after)
 - Data: `~/Library/Application Support/cratedig/`
 

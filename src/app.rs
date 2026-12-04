@@ -17,7 +17,7 @@ use eframe::egui::{
 use crate::analysis::{AnalysisEvent, Analyzer, WorkItem};
 use crate::audio::{Clip, Loader, Preview};
 use crate::drag_out;
-use crate::labels::{Label, Labels};
+use crate::favorites::Favorites;
 use crate::library::{FolderId, Library, SampleId, Scope, SortKey, TagCounts, TagFilter, display_name};
 use crate::naming::{Category, Group, Kind, tags_for};
 use crate::scan::{IndexEvent, Indexer};
@@ -40,6 +40,7 @@ mod theme {
     pub const HOVER: Color32 = Color32::from_rgb(0x2C, 0x2C, 0x2C);
     pub const SELECTED: Color32 = Color32::from_rgb(0x8F, 0xA2, 0xB5);
     pub const SELECTED_TEXT: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
+    pub const HEART: Color32 = Color32::from_rgb(0xE8, 0x4A, 0x5F);
     pub const SECTION: Color32 = Color32::from_rgb(0x78, 0x78, 0x78);
     pub const WAVE: Color32 = Color32::from_rgb(0x9A, 0xA8, 0xB6);
     pub const WAVE_BG: Color32 = Color32::from_rgb(0x19, 0x19, 0x19);
@@ -58,7 +59,7 @@ enum Action {
         play: bool,
     },
     Drag(SampleId),
-    Label(SampleId, Option<Label>),
+    ToggleFavorite(SampleId),
     Reveal(SampleId),
     Sort(SortKey),
     /// A new random order.
@@ -74,7 +75,9 @@ enum Action {
 struct Files {
     places: PathBuf,
     index: PathBuf,
-    labels: PathBuf,
+    favorites: PathBuf,
+    /// Color labels from older versions, read once to seed favorites.
+    old_labels: PathBuf,
     settings: PathBuf,
     analysis: PathBuf,
 }
@@ -82,7 +85,7 @@ struct Files {
 pub struct App {
     files: Option<Files>,
     places: Vec<PathBuf>,
-    labels: Labels,
+    favorites: Favorites,
     indexer: Indexer,
     analyzer: Analyzer,
     /// (done, total) while analysis runs.
@@ -137,7 +140,8 @@ impl App {
         let files = store::data_dir().map(|d| Files {
             places: d.join("places.txt"),
             index: d.join("index.bin"),
-            labels: d.join("labels.tsv"),
+            favorites: d.join("favorites.txt"),
+            old_labels: d.join("labels.tsv"),
             settings: d.join("settings.txt"),
             analysis: d.join("analysis.bin"),
         });
@@ -152,12 +156,15 @@ impl App {
                 status = Some(format!("Couldn't read your places: {e}"));
                 Vec::new()
             });
-        let labels = files
+        let favorites = files
             .as_ref()
-            .map_or_else(|| Ok(Labels::default()), |f| Labels::load(&f.labels))
+            .map_or_else(
+                || Ok(Favorites::default()),
+                |f| Favorites::load(&f.favorites, &f.old_labels),
+            )
             .unwrap_or_else(|e| {
-                status = Some(format!("Couldn't read your color labels: {e}"));
-                Labels::default()
+                status = Some(format!("Couldn't read your favorites: {e}"));
+                Favorites::default()
             });
 
         let settings = files
@@ -206,7 +213,7 @@ impl App {
         let mut app = Self {
             files,
             places,
-            labels,
+            favorites,
             indexer,
             analyzer,
             analysis: None,
@@ -279,9 +286,9 @@ impl App {
     /// Swaps in a freshly built library, keeping the selection and the open
     /// folder when they still exist.
     fn install_library(&mut self, mut library: Library) {
-        for (path, label) in self.labels.iter() {
+        for path in self.favorites.iter() {
             if let Some(id) = library.find(path) {
-                library.set_label(id, Some(label));
+                library.set_favorite(id, true);
             }
         }
         let selected_path = self.selected.map(|id| self.library.abs_path(id));
@@ -344,17 +351,17 @@ impl App {
         self.visible_dirty = true;
     }
 
-    fn set_label(&mut self, id: SampleId, label: Option<Label>) {
-        self.library.set_label(id, label);
-        self.labels.set(self.library.abs_path(id), label);
+    fn toggle_favorite(&mut self, id: SampleId) {
+        let on = !self.library.is_favorite(id);
+        self.library.set_favorite(id, on);
+        self.favorites.set(self.library.abs_path(id), on);
         if let Some(f) = &self.files
-            && let Err(e) = self.labels.save(&f.labels)
+            && let Err(e) = self.favorites.save(&f.favorites)
         {
-            self.status = Some(format!("Couldn't save color labels: {e}"));
+            self.status = Some(format!("Couldn't save your favorites: {e}"));
         }
-        if matches!(self.scope, Scope::Label(_)) {
-            self.visible_dirty = true;
-        }
+        // Counts change; with the heart filter on, the row may go.
+        self.visible_dirty = true;
     }
 
     fn select(&mut self, id: SampleId, play: bool) {
@@ -431,7 +438,7 @@ impl App {
                     self.status = Some(e);
                 }
             }
-            Action::Label(id, label) => self.set_label(id, label),
+            Action::ToggleFavorite(id) => self.toggle_favorite(id),
             Action::Reveal(id) => {
                 if let Err(e) = reveal(&self.library.abs_path(id)) {
                     self.status = Some(format!("Couldn't open the folder: {e}"));
@@ -764,21 +771,6 @@ impl App {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
 
-                section(ui, "Colors");
-                for label in Label::ALL {
-                    let [r, g, b] = label.rgb();
-                    let row = NavRow {
-                        text: label.name(),
-                        count: Some(lib.label_count(label)),
-                        dot: Some(Color32::from_rgb(r, g, b)),
-                        selected: self.scope == Scope::Label(label),
-                        dimmed: false,
-                    };
-                    if row.show(ui).clicked() {
-                        actions.push(Action::Scope(Scope::Label(label)));
-                    }
-                }
-
                 section(ui, "Library");
                 let all = NavRow::plain("All", Some(lib.len()), self.scope == Scope::All);
                 if all.show(ui).clicked() {
@@ -861,7 +853,6 @@ impl App {
         let row = NavRow {
             text: &text,
             count: None,
-            dot: None,
             selected,
             dimmed: offline,
         };
@@ -968,6 +959,13 @@ impl App {
         let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+            let resp = heart_chip(ui, counts.favorites(), filter.favorites).on_hover_text("Favorites only");
+            if resp.clicked() {
+                let mut next = filter;
+                next.favorites = !filter.favorites;
+                actions.push(Action::TagFilter(next));
+            }
+            ui.add_space(6.0);
             for kind in [Kind::OneShot, Kind::Loop] {
                 let on = filter.kind == Some(kind);
                 let text = kind.label().unwrap_or_default();
@@ -1058,16 +1056,28 @@ impl App {
         };
         let font = FontId::proportional(12.0);
 
-        let mut x = rect.left() + 6.0;
-        if let Some(label) = self.library.label(id) {
-            let [r, g, b] = label.rgb();
-            painter.circle_filled(
-                Pos2::new(x + 4.0, rect.center().y),
-                3.5,
-                Color32::from_rgb(r, g, b),
-            );
+        let mut x = rect.left() + 4.0;
+        let heart_rect = Rect::from_center_size(Pos2::new(x + 6.0, rect.center().y), Vec2::new(14.0, ROW_H));
+        let heart = ui.interact(heart_rect, ui.scope_id().with(("heart", id)), Sense::click());
+        let hearted = self.library.is_favorite(id);
+        let heart_color = match (hearted, heart.hovered(), selected) {
+            (true, _, true) => Some(theme::SELECTED_TEXT),
+            (true, _, false) => Some(theme::HEART),
+            (false, true, _) => Some(theme::TEXT),
+            (false, false, _) if resp.hovered() || selected => Some(theme::DIM),
+            _ => None,
+        };
+        if let Some(color) = heart_color {
+            draw_heart(ui.painter(), heart_rect.center(), 4.5, color, hearted);
         }
-        x += 12.0;
+        let heart_text = if hearted {
+            "Remove from favorites"
+        } else {
+            "Add to favorites"
+        };
+        let heart = heart.on_hover_text(heart_text);
+        x += 16.0;
+        let painter = ui.painter();
 
         let name_clip = Rect::from_min_max(
             Pos2::new(x, rect.top()),
@@ -1092,23 +1102,22 @@ impl App {
             },
         );
 
-        if resp.drag_started() {
+        if heart.clicked() {
+            actions.push(Action::ToggleFavorite(id));
+        } else if resp.drag_started() {
             actions.push(Action::Drag(id));
         } else if resp.clicked() {
             actions.push(Action::Select { id, play: true });
         }
         resp.context_menu(|ui| {
-            ui.menu_button("Color", |ui| {
-                for label in Label::ALL {
-                    if ui.button(label.name()).clicked() {
-                        actions.push(Action::Label(id, Some(label)));
-                    }
-                }
-                ui.separator();
-                if ui.button("None").clicked() {
-                    actions.push(Action::Label(id, None));
-                }
-            });
+            let text = if self.library.is_favorite(id) {
+                "Remove from Favorites"
+            } else {
+                "Add to Favorites"
+            };
+            if ui.button(text).clicked() {
+                actions.push(Action::ToggleFavorite(id));
+            }
             if ui.button(REVEAL_LABEL).clicked() {
                 actions.push(Action::Reveal(id));
             }
@@ -1266,7 +1275,6 @@ impl eframe::App for App {
 struct NavRow<'a> {
     text: &'a str,
     count: Option<usize>,
-    dot: Option<Color32>,
     selected: bool,
     dimmed: bool,
 }
@@ -1276,7 +1284,6 @@ impl<'a> NavRow<'a> {
         Self {
             text,
             count,
-            dot: None,
             selected,
             dimmed: false,
         }
@@ -1300,11 +1307,7 @@ impl<'a> NavRow<'a> {
             (false, true) => theme::OFFLINE,
             (false, false) => theme::TEXT,
         };
-        let mut x = rect.left() + 4.0;
-        if let Some(dot) = self.dot {
-            painter.circle_filled(Pos2::new(x + 4.0, rect.center().y), 4.0, dot);
-            x += 14.0;
-        }
+        let x = rect.left() + 4.0;
         let font = FontId::proportional(12.0);
         let count_w = if let Some(n) = self.count {
             let r = painter.text(
@@ -1456,6 +1459,77 @@ fn loop_button(ui: &mut Ui, on: bool) -> egui::Response {
             color,
             Stroke::NONE,
         ));
+    }
+    resp
+}
+
+/// A heart centred on `c`, `r` wide each side; outlined unless `filled`.
+fn draw_heart(p: &egui::Painter, c: Pos2, r: f32, color: Color32, filled: bool) {
+    // The classic heart curve, sampled; y points down on screen.
+    let pts: Vec<Pos2> = (0..32)
+        .map(|i| {
+            let t = i as f32 / 32.0 * std::f32::consts::TAU;
+            let x = 16.0 * t.sin().powi(3);
+            let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
+            c + Vec2::new(x, -y - 2.0) * (r / 16.0)
+        })
+        .collect();
+    if filled {
+        // Not convex: fill as a fan of triangles from the centre.
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(c, color);
+        for &q in &pts {
+            mesh.colored_vertex(q, color);
+        }
+        let n = pts.len() as u32;
+        for i in 0..n {
+            mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+        }
+        p.add(mesh);
+    } else {
+        p.add(egui::Shape::closed_line(pts, Stroke::new(1.2, color)));
+    }
+}
+
+/// The favorites filter chip: a heart and how many favorites it would show.
+fn heart_chip(ui: &mut Ui, count: u32, on: bool) -> egui::Response {
+    let font = FontId::proportional(11.0);
+    let text = if count > 0 {
+        fmt_count(count as usize)
+    } else {
+        String::new()
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text, font, if on { theme::SELECTED_TEXT } else { theme::DIM });
+    let w = 22.0
+        + if galley.size().x > 0.0 {
+            galley.size().x + 4.0
+        } else {
+            0.0
+        };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 18.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let fill = match (on, resp.hovered()) {
+            (true, _) => theme::SELECTED,
+            (false, true) => theme::TAG_HOVER,
+            (false, false) => theme::TAG_BG,
+        };
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(3), fill);
+        let heart = if on { theme::SELECTED_TEXT } else { theme::HEART };
+        draw_heart(
+            p,
+            Pos2::new(rect.left() + 11.0, rect.center().y),
+            5.0,
+            heart,
+            true,
+        );
+        p.galley(
+            Pos2::new(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            theme::DIM,
+        );
     }
     resp
 }
