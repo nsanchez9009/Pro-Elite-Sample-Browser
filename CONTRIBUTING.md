@@ -10,7 +10,7 @@ small fix, open an issue first so we can agree on the approach.
 - **Offline.** No network access, accounts, telemetry or AI services.
 - **Cross-platform.** Changes should work on macOS, Windows and Linux. CI
   builds and tests all three.
-- **Simple UI.** cratedig is a browser, not a DAW. Features earn their place.
+- **Simple UI.** It's a browser, not a DAW. Features earn their place.
 
 ## Before opening a pull request
 
@@ -62,7 +62,7 @@ New dependencies must pass `cargo deny check`.
 Pushing a `v*` tag builds a universal macOS app and a Windows exe into a draft
 GitHub release (`.github/workflows/release.yml`). `packaging/macos/bundle.sh`
 builds the macOS app locally; `packaging/macos/dev.sh` installs your checkout
-as "cratedig Dev" in `~/Applications` and opens it, for trying changes.
+as "Pro Elite Sample Browser Dev" in `~/Applications` and opens it, for trying changes.
 
 The icon's source is `packaging/icon/icon.png`; after changing it, run
 `packaging/icon/build.sh` (on a Mac) and commit the icon files it writes.

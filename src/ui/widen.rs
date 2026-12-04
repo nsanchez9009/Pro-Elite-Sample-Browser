@@ -35,12 +35,7 @@ impl App {
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .show(ctx, |ui| {
-                let tip = if widen {
-                    "Widen to show your folders"
-                } else {
-                    "Back to the narrow size"
-                };
-                if edge_tab(ui, size, widen).on_hover_text(tip).clicked() {
+                if edge_tab(ui, size, widen).clicked() {
                     actions.push(if widen { Action::Widen } else { Action::Narrow });
                 }
             });

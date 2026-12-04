@@ -25,7 +25,7 @@ impl App {
             } + if self.settings.borderless { 24.0 } else { 0.0 };
             let edit = TextEdit::singleline(&mut self.search)
                 .id(search_id())
-                .hint_text(SEARCH_HINT)
+                .hint_text("Search")
                 .desired_width((ui.available_width() - right_w).max(60.0));
             let resp = ui.add(edit);
             if self.focus_search {
@@ -44,24 +44,19 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.settings.borderless {
-                    if close_button(ui).on_hover_text("Close").clicked() {
+                    if close_button(ui).clicked() {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                     ui.add_space(2.0);
                 }
-                if gear_button(ui).on_hover_text("Settings").clicked() {
+                if gear_button(ui).clicked() {
                     self.settings_open = !self.settings_open;
                     if self.settings_open {
                         self.devices = crate::audio::output_devices();
                     }
                 }
                 ui.add_space(4.0);
-                let pin_tip = if self.settings.pin {
-                    "Kept on top of other windows (click to stop)"
-                } else {
-                    "Keep on top of other windows"
-                };
-                if pin_button(ui, self.settings.pin).on_hover_text(pin_tip).clicked() {
+                if pin_button(ui, self.settings.pin).clicked() {
                     actions.push(Action::TogglePin);
                 }
                 ui.add_space(4.0);
@@ -76,10 +71,7 @@ impl App {
                         self.analyzer.set_paused(self.analysis_paused);
                     }
                     let text = format!("Analyzing {} / {}", fmt_count(done), fmt_count(total));
-                    ui.label(egui::RichText::new(text).color(theme::pal().dim))
-                        .on_hover_text(
-                            "Listening to your samples to tag them. Runs once; later only new files.",
-                        );
+                    ui.label(egui::RichText::new(text).color(theme::pal().dim));
                     if !self.analysis_paused {
                         ui.add(egui::Spinner::new().size(10.0));
                     }
@@ -89,8 +81,7 @@ impl App {
                     ui.label(egui::RichText::new(count).color(theme::pal().dim));
                 }
                 if self.scanning && self.loaded {
-                    ui.add(egui::Spinner::new().size(10.0))
-                        .on_hover_text("Checking your folders for changes");
+                    ui.add(egui::Spinner::new().size(10.0));
                 }
             });
         });
@@ -101,7 +92,7 @@ impl App {
         // Leave the search box room at the narrowest sizes.
         let max_chars = if ui.available_width() < 360.0 { 10 } else { 16 };
         let label = shorten(&sidebar::scope_label(&self.library, self.scope), max_chars);
-        let resp = scope_button(ui, &label).on_hover_text("Choose what to browse");
+        let resp = scope_button(ui, &label);
         let max_h = (ui.ctx().content_rect().height() * 0.7).max(120.0);
         egui::Popup::menu(&resp)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -126,16 +117,9 @@ impl App {
         } else {
             theme::pal().dim
         };
-        let tip = format!(
-            "{} {} / {}. Click to {}.",
-            if paused { "Paused at" } else { "Analyzing" },
-            fmt_count(done),
-            fmt_count(total),
-            if paused { "resume" } else { "pause" },
-        );
         let label =
             egui::Label::new(egui::RichText::new(format!("{pct}%")).color(color)).sense(Sense::click());
-        if ui.add(label).on_hover_text(tip).clicked() {
+        if ui.add(label).clicked() {
             self.analysis_paused = !paused;
             self.analyzer.set_paused(self.analysis_paused);
         }
@@ -197,10 +181,8 @@ impl App {
                         ui.end_row();
 
                         ui.label("Window");
-                        borderless_changed = ui
-                            .checkbox(&mut self.settings.borderless, "Borderless")
-                            .on_hover_text("No title bar. Drag the top bar to move the window.")
-                            .changed();
+                        borderless_changed =
+                            ui.checkbox(&mut self.settings.borderless, "Borderless").changed();
                         ui.end_row();
 
                         ui.label("Analysis");
@@ -212,7 +194,6 @@ impl App {
                         ui.label("");
                         analyze_again = ui
                             .add_enabled(self.settings.analyze, egui::Button::new("Analyze again"))
-                            .on_hover_text("Forget what was learned and listen to everything again")
                             .clicked();
                         ui.end_row();
                     });

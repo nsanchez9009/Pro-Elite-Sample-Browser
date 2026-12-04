@@ -1,4 +1,4 @@
-# cratedig
+# Pro Elite Sample Browser
 
 A fast, lightweight sample browser for the sample library you already have.
 Point it at your sample folders, search and filter by type, preview instantly,
@@ -20,17 +20,17 @@ Runs on macOS and Windows (Linux builds from source).
 Download the latest release from the
 [Releases page](https://github.com/nsanchez9009/cratedig/releases).
 
-**macOS:** unzip and move `cratedig.app` to Applications. The app isn't
+**macOS:** unzip and move `Pro Elite Sample Browser.app` to Applications. The app isn't
 notarized by Apple, so the first launch is blocked: open **System Settings →
-Privacy & Security**, scroll down, and click **Open Anyway** next to cratedig.
-(Or run `xattr -dr com.apple.quarantine /Applications/cratedig.app` once.)
+Privacy & Security**, scroll down, and click **Open Anyway** next to it.
+(Or run `xattr -dr com.apple.quarantine "/Applications/Pro Elite Sample Browser.app"` once.)
 
-**Windows:** unzip and run `cratedig.exe`. SmartScreen may warn that the app is
+**Windows:** unzip and run `Pro Elite Sample Browser.exe`. SmartScreen may warn that the app is
 unrecognized: click **More info → Run anyway**.
 
 ## Use
 
-Drag a sample folder onto the window to add it to **Places**. cratedig indexes
+Drag a sample folder onto the window to add it to **Places**. It indexes
 it, then listens to every file in the background to tag it (the progress shows
 at the top; Pause stops it). Your files are never modified.
 
@@ -50,12 +50,12 @@ at the top; Pause stops it). Your files are never modified.
 
 ### Keep it beside your DAW
 
-Click the **pin** (next to the gear) to keep cratedig on top of other windows,
+Click the **pin** (next to the gear) to keep the app on top of other windows,
 then make it narrow and park it at the side of the screen. Below about 600 px
 wide it switches to a slim layout: the sidebar becomes a button at the top left
 (click it to pick a category or folder), and the Size column is hidden. The
 little arrow on the right edge widens the window in one click so the folders
-show; click it again to snap back. cratedig remembers its size and place.
+show; click it again to snap back. It remembers its size and place.
 For a cleaner look, turn on **Borderless** in Settings: the title bar goes
 away, you move the window by the dotted grip at the top left (or any empty
 part of the top or bottom bar; the pointer turns into a hand), and the × at
@@ -68,7 +68,7 @@ mid-gray Light), a borderless window, and turns audio analysis on or off.
 ### How tagging works
 
 Names come first: `Kick 03.wav` in a `Drums` folder is a kick. When a name
-doesn't say, cratedig measures the sound (attack, decay, spectrum, pitch,
+doesn't say, the app measures the sound (attack, decay, spectrum, pitch,
 rhythm, tempo, key) and decides from that. It also learns from your own
 library: the samples whose names are clear teach it what your kicks, snares
 and 808s sound like, and it uses that to tag the rest. Audio-only guesses for
@@ -76,6 +76,8 @@ the drum type are right roughly half the time, so they are shown but never
 replace what a name says. Loop vs one-shot from audio alone is about 99% right.
 
 ### Where data lives
+
+The folder keeps the app's original name, cratedig.
 
 | System | Folder |
 | --- | --- |

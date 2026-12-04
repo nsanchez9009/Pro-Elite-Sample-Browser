@@ -1,5 +1,8 @@
 # cratedig: context for Claude Code
 
+Shown to people as "Pro Elite Sample Browser" (window title, app bundle, exe, README). Internally still
+cratedig: crate, binary, data folder, bundle id, repo. Don't rename the data folder.
+
 Open-source (GPL-3.0-or-later) sample browser laid out like Ableton's browser:
 Places + Library sidebar, Name/Size list, tags + waveform + playback at the
 bottom. For anyone who makes music; macOS and Windows releases, Linux from source.
@@ -8,6 +11,7 @@ Owner is new-ish to the stack: explain decisions in plain chat, keep internal no
 ## Decided (don't revisit)
 - Rust + egui (eframe, glow). Near-zero resources; no idle repaints or CPU.
 - Super basic UI, no fluff; effort goes to code quality.
+- No hover tooltips/hints (owner removed them). Only exception: full text of a cut-off status message.
 - Fully offline: no network, accounts, telemetry or AI services, ever.
 - Pure-Rust, cross-platform dependencies; don't tune to one person's library.
 
@@ -58,7 +62,7 @@ ui → all. A new top-level module needs a line in `ALLOWED`.
 - Accuracy eval: CONTRIBUTING.md (`eval_analyze`, then `eval_library`). Last: drums ~49 %,
   loop/one-shot 99 %, BPM 81 %, key 54 % of given.
 - macOS app: `packaging/macos/bundle.sh VERSION`. Release: push tag `v*` → draft release.
-- Owner tries builds via `packaging/macos/dev.sh` (→ ~/Applications/cratedig Dev.app). Rerun it
+- Owner tries builds via `packaging/macos/dev.sh` (→ ~/Applications/Pro Elite Sample Browser Dev.app). Rerun it
   after finishing a change so the owner's copy is current. Icon: replace packaging/icon/icon.png (owner's own picture),
   run packaging/icon/build.sh.
 

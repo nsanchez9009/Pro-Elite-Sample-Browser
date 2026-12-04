@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds a universal cratedig.app and zips it into dist/.
+# Builds a universal "Pro Elite Sample Browser.app" and zips it into dist/.
 #   packaging/macos/bundle.sh 0.1.0
 set -eu
 version="${1:?usage: packaging/macos/bundle.sh VERSION}"
@@ -10,7 +10,7 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
     MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked --target "$target"
 done
 
-app=dist/cratedig.app
+app="dist/Pro Elite Sample Browser.app"
 rm -rf dist && mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create -output "$app/Contents/MacOS/cratedig" \
     target/aarch64-apple-darwin/release/cratedig \
@@ -19,5 +19,6 @@ sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.pl
 cp packaging/macos/cratedig.icns "$app/Contents/Resources/"
 # Ad-hoc signature: not notarized, but Apple Silicon refuses to run unsigned code.
 codesign --force --deep --sign - "$app"
-ditto -c -k --keepParent "$app" "dist/cratedig-$version-macos-universal.zip"
-echo "dist/cratedig-$version-macos-universal.zip"
+zip="dist/pro-elite-sample-browser-$version-macos-universal.zip"
+ditto -c -k --keepParent "$app" "$zip"
+echo "$zip"

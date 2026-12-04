@@ -94,7 +94,7 @@ impl App {
         if !self.settings.borderless {
             return;
         }
-        let resp = grip(ui).on_hover_text("Drag to move the window");
+        let resp = grip(ui);
         move_window_with(ui, &resp);
     }
 }

@@ -3,16 +3,6 @@
 use std::path::Path;
 
 #[cfg(target_os = "macos")]
-pub(super) const SEARCH_HINT: &str = "Search (Cmd+F)";
-#[cfg(not(target_os = "macos"))]
-pub(super) const SEARCH_HINT: &str = "Search (Ctrl+F)";
-
-#[cfg(target_os = "macos")]
-pub(super) const MULTI_HINT: &str = "Cmd-click to pick several";
-#[cfg(not(target_os = "macos"))]
-pub(super) const MULTI_HINT: &str = "Ctrl-click to pick several";
-
-#[cfg(target_os = "macos")]
 pub(super) const REVEAL_LABEL: &str = "Show in Finder";
 #[cfg(target_os = "windows")]
 pub(super) const REVEAL_LABEL: &str = "Show in Explorer";

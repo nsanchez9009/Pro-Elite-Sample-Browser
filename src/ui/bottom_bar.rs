@@ -9,17 +9,10 @@ impl App {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
             let playing = self.preview.is_playing();
-            let hint = if playing { "Stop (Space)" } else { "Play (Space)" };
-            if transport_button(ui, playing, self.selected.is_some())
-                .on_hover_text(hint)
-                .clicked()
-            {
+            if transport_button(ui, playing, self.selected.is_some()).clicked() {
                 actions.push(Action::TogglePlay);
             }
-            if loop_button(ui, self.settings.loop_playback)
-                .on_hover_text("Loop the preview")
-                .clicked()
-            {
+            if loop_button(ui, self.settings.loop_playback).clicked() {
                 actions.push(Action::ToggleLoop);
             }
             ui.add_space(4.0);
@@ -44,7 +37,7 @@ impl App {
             if let Some(msg) = &self.status {
                 let mut dismiss = false;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    dismiss = ui.small_button("×").on_hover_text("Dismiss").clicked();
+                    dismiss = ui.small_button("×").clicked();
                     let text = egui::RichText::new(msg).color(theme::pal().playhead).small();
                     ui.add(egui::Label::new(text).truncate()).on_hover_text(msg);
                 });

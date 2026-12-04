@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>cratedig</string>
+    <string>Pro Elite Sample Browser</string>
     <key>CFBundleDisplayName</key>
-    <string>cratedig</string>
+    <string>Pro Elite Sample Browser</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.nsanchez9009.cratedig</string>
     <key>CFBundleIconFile</key>

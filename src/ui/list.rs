@@ -73,7 +73,7 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui(Vec2::new(chips_w, 0.0), |ui| self.tag_chips(ui, actions));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                        let resp = die_button(ui, shuffled).on_hover_text("Shuffle the list");
+                        let resp = die_button(ui, shuffled);
                         if resp.clicked() {
                             actions.push(Action::Shuffle);
                         }
@@ -88,7 +88,7 @@ impl App {
         let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-            let resp = heart_chip(ui, counts.favorites(), filter.favorites).on_hover_text("Favorites only");
+            let resp = heart_chip(ui, counts.favorites(), filter.favorites);
             if resp.clicked() {
                 let mut next = filter;
                 next.favorites = !filter.favorites;
@@ -112,7 +112,7 @@ impl App {
                 if n == 0 && !on {
                     continue;
                 }
-                let resp = tag_chip(ui, c.label(), n, on, Sense::click()).on_hover_text(MULTI_HINT);
+                let resp = tag_chip(ui, c.label(), n, on, Sense::click());
                 if resp.clicked() {
                     let mut next = filter;
                     if add {
@@ -214,12 +214,6 @@ impl App {
         if let Some(color) = heart_color {
             draw_heart(ui.painter(), heart_rect.center(), 4.5, color, hearted);
         }
-        let heart_text = if hearted {
-            "Remove from favorites"
-        } else {
-            "Add to favorites"
-        };
-        let heart = heart.on_hover_text(heart_text);
         x += 16.0;
         let painter = ui.painter();
 

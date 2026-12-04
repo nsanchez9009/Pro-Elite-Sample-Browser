@@ -1,6 +1,6 @@
 # Security
 
-cratedig runs entirely on your computer. It makes no network connections,
+Pro Elite Sample Browser runs entirely on your computer. It makes no network connections,
 has no accounts, and collects nothing. It reads your audio files and its own
 cache files; it never modifies, moves or deletes your samples.
 
@@ -15,7 +15,7 @@ hangs it, or makes it read or write outside what it should.
 
 ## How the code is kept safe
 
-- No `unsafe` code in cratedig itself (enforced by the compiler).
+- No `unsafe` code in the app itself (enforced by the compiler).
 - Audio files and cache files are treated as untrusted: malformed input is
   rejected or skipped, never trusted, and tests feed damaged files to the
   readers.

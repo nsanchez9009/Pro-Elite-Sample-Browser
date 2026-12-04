@@ -44,7 +44,7 @@ mod widen;
 mod widgets;
 
 use format::{fmt_count, fmt_size};
-use platform::{MULTI_HINT, REVEAL_LABEL, SEARCH_HINT, reveal};
+use platform::{REVEAL_LABEL, reveal};
 use theme::apply_style;
 use widgets::*;
 

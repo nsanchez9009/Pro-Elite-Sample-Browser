@@ -28,7 +28,8 @@ fn main() -> eframe::Result {
         .collect();
 
     let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_title("cratedig")
+        // The name people see; "cratedig" stays the internal name (data folder, app id).
+        .with_title("Pro Elite Sample Browser")
         .with_inner_size([960.0, 640.0])
         .with_min_inner_size([260.0, 320.0])
         .with_drag_and_drop(true);

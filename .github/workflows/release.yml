@@ -48,9 +48,9 @@ jobs:
         run: |
           $version = "$env:GITHUB_REF_NAME".TrimStart("v")
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/cratedig.exe dist/
+          Copy-Item target/release/cratedig.exe "dist/Pro Elite Sample Browser.exe"
           Copy-Item LICENSE dist/LICENSE.txt
-          Compress-Archive -Path dist/cratedig.exe, dist/LICENSE.txt -DestinationPath "dist/cratedig-$version-windows-x64.zip"
+          Compress-Archive -Path "dist/Pro Elite Sample Browser.exe", dist/LICENSE.txt -DestinationPath "dist/pro-elite-sample-browser-$version-windows-x64.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
@@ -69,4 +69,4 @@ jobs:
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --repo "$GITHUB_REPOSITORY" --draft --generate-notes --title "cratedig $GITHUB_REF_NAME"
+        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --repo "$GITHUB_REPOSITORY" --draft --generate-notes --title "Pro Elite Sample Browser $GITHUB_REF_NAME"
