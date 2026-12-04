@@ -1,8 +1,9 @@
 # cratedig: context for Claude Code
 
-Open-source (GPL-3.0-or-later) sample browser, laid out like Ableton's browser:
+Open-source (GPL-3.0-or-later) sample browser laid out like Ableton's browser:
 Places + Library sidebar, Name/Size list, tags + waveform + playback at the
 bottom. For anyone who makes music; macOS and Windows releases, Linux from source.
+Owner is new-ish to the stack: explain decisions in plain chat, keep internal notes terse.
 
 ## Decided (don't revisit)
 - Rust + egui (eframe, glow). Near-zero resources; no idle repaints or CPU.
@@ -10,29 +11,55 @@ bottom. For anyone who makes music; macOS and Windows releases, Linux from sourc
 - Fully offline: no network, accounts, telemetry or AI services, ever.
 - Pure-Rust, cross-platform dependencies; don't tune to one person's library.
 
-## Code map
-- `src/naming.rs`: tags from file/folder names (keyword weights by depth)
-- `src/library.rs`: index (path arena, folder ranges, name order), search, tag filters, favorites
-- `src/scan.rs`: folder walk, `index.bin`, background indexer
-- `src/analysis/`: `features.rs` (STFT/YIN/onsets/MFCC), `tempo.rs` (bpm-key; short clips tiled),
-  `classify.rs` (rules + softmax model fitted on clearly named samples, `combine` merges with names),
-  `cache.rs` (`analysis.bin`, 8-bit packed; bump `ANALYSIS_VERSION` on any result change),
-  `mod.rs` (Analyzer: background workers, pause, priority), `eval.rs` (ignored accuracy harness)
-- `src/audio.rs`: symphonia decode, peaks, rodio playback (loop, seek); device closes after 20 s idle
-- `src/favorites.rs`, `src/settings.rs`, `src/store.rs`: saved state, atomic writes
-- `src/ui/`: the UI. `mod.rs` = App state, actions (collected while drawing, applied after), background polling;
-  `top_bar`/`sidebar`/`list`/`bottom_bar` = screen parts (`impl App`); `widgets`, `theme`, `platform` (OS wording, reveal), `format`, `drag_out`
-- Packaging: `packaging/macos/` (bundle.sh, Info.plist), `.github/workflows/`
+## Layers (enforced by `layers::modules_only_use_lower_layers` in main.rs)
+```
+ui/        window. mod.rs = App state, Action enum (collected while drawing, applied after),
+           background polling; top_bar/sidebar/list/bottom_bar = `impl App` per screen part;
+           widgets, theme, platform (OS wording, reveal), format, drag_out
+analysis/  listening: features (STFT/YIN/onsets/MFCC), tempo (bpm-key), classify (rules +
+           softmax model, `combine` merges with names), cache (analysis.bin), mod (Analyzer
+           workers), eval (ignored accuracy harness)
+library/   mod (index, search, filters, favorites flags), naming (tags from names), scan (walk, index.bin)
+audio.rs   decode (symphonia), peaks, playback (rodio)
+store/     data dir, write_atomic, places; binary (cache encoding), favorites, settings
+```
+Allowed: store → nothing; audio → nothing; library → store; analysis → audio, library, store;
+ui → all. A new top-level module needs a line in `ALLOWED`.
+
+## Adding a feature
+1. Branch off main (`feature/<name>`). Confirm scope with the owner in plain words first.
+2. Put code in the lowest layer that can own it; UI only draws and emits `Action`s.
+3. Test first (watch it fail). Audio tests use `analysis::features::synth`, no sample files.
+4. `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`,
+   `cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings`,
+   `cargo deny check` if dependencies changed.
+5. Update README (user-visible), CONTRIBUTING/this file (structure), SECURITY.md (new inputs).
+6. Commit (noreply email), then ASK before push, merge, tag/release, or repo settings.
+   Prefer push branch → PR → CI green → merge.
+
+## Security checklist (every change)
+- Untrusted inputs: audio files, index.bin, analysis.bin, places/favorites/settings text,
+  dropped paths, CLI args. Malformed → Err/skip, never panic, never huge allocation
+  (use `store::binary::Reader`: counts are bounded by remaining bytes). Add a damaged-input test.
+- Decoding runs under `guarded` (catch_unwind); release must stay `panic = "unwind"` (const assert).
+- No `unsafe` (forbidden in Cargo.toml). No network crates. No shelling out except `reveal`.
+- Never write to sample folders; only the data dir, via `store::write_atomic`.
+- New dependency: pure Rust, license in deny.toml allow-list, justify it in the commit.
+- Changing stored analysis results → bump `ANALYSIS_VERSION`; cache layout → bump its format.
+- Workflows: actions pinned to SHAs; default `contents: read`.
 
 ## Conventions
-- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (CI runs all three on mac/win/linux).
-- Windows check from a Mac: `cargo clippy --all-targets --target x86_64-pc-windows-msvc`.
-- Accuracy eval: see CONTRIBUTING.md (`eval_analyze`, then `eval_library`).
 - egui 0.38: `App::ui`, `Panel::left(..).show(ui, ..)`, `ui.scope_id()` (not `ui.id()`/`Id::new`).
   Check the crate source in `~/.cargo/registry` when unsure.
-- Commits use the GitHub noreply email.
+- Accuracy eval: CONTRIBUTING.md (`eval_analyze`, then `eval_library`). Last: drums ~49 %,
+  loop/one-shot 99 %, BPM 81 %, key 54 % of given.
+- macOS app: `packaging/macos/bundle.sh VERSION`. Release: push tag `v*` → draft release.
 
-## Known limits
-- Audio-only drum-type tagging is ~50% right across packs (names are noisy labels);
-  loop/one-shot ~99%. Names always win.
-- Drag-out unsupported on Linux. macOS app is ad-hoc signed, not notarized.
+## Backlog (known, deferred)
+- Paused analysis still wakes (10 Hz coordinator, 4 Hz workers, Progress repaint/s).
+- Removed Places' records stay in analysis.bin until Analyze again.
+- Offline Places' never-analyzed files retried each launch; unreadable files rewrite the cache each launch.
+- clear_cache/Drop join on UI thread (~1-2 s refit); output_devices() enumerates on UI thread.
+- Existing-but-unopenable output device → no sound instead of default.
+- MFCCs not comparable across sample rates; steady drones named loops get a length-derived BPM.
+- No app/exe icon. Drag-out unsupported on Linux. macOS app ad-hoc signed, not notarized.

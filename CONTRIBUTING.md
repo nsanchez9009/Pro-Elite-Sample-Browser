@@ -18,6 +18,7 @@ small fix, open an issue first so we can agree on the approach.
 cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
+cargo deny check      # if you changed dependencies (cargo install cargo-deny)
 ```
 
 New behavior comes with a test. Audio test signals are generated in code
@@ -41,15 +42,20 @@ cargo test --release eval_library -- --ignored --nocapture   # score (seconds)
 
 ## Code map
 
+The source is a stack of layers; a test (`layers` in `src/main.rs`) fails if a
+module uses a layer above it.
+
 | Path | What it does |
 | --- | --- |
-| `src/naming.rs` | Tags from file and folder names |
-| `src/library.rs` | In-memory index, search, filters, sort |
-| `src/scan.rs` | Folder walking, index cache, background indexer |
+| `src/ui/` | The window: `mod.rs` holds the state and actions, one file per part of the screen |
 | `src/analysis/` | Audio features, tempo/key, classification, analysis cache, background analyzer |
+| `src/library/` | Folder scanning, tags from file names, the in-memory index and search |
 | `src/audio.rs` | Decoding, waveform peaks, playback |
-| `src/favorites.rs`, `src/settings.rs`, `src/store.rs` | Saved state |
-| `src/ui/` | The window: `mod.rs` holds the state and actions, one file per part of the screen, `drag_out.rs` hands drags to the OS |
+| `src/store/` | Where data lives, safe writes, cache file encoding, favorites, settings |
+
+Security: see [SECURITY.md](SECURITY.md). Treat audio and cache files as
+untrusted, add no `unsafe` (the compiler refuses it) and no network access.
+New dependencies must pass `cargo deny check`.
 
 ## Releases
 
