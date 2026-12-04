@@ -50,6 +50,31 @@ impl Clip {
 }
 
 pub fn decode(path: &Path) -> Result<Clip, String> {
+    let (samples, channels, rate) = decode_interleaved(path, MAX_PREVIEW)?;
+    Ok(Clip::new(samples, channels, rate))
+}
+
+/// The first `max` of `path`, mixed down to one channel, and its sample rate.
+#[cfg_attr(not(test), allow(dead_code))] // used by the analyzer
+pub fn decode_mono(path: &Path, max: Duration) -> Result<(Vec<f32>, u32), String> {
+    let (samples, channels, rate) = decode_interleaved(path, max)?;
+    let ch = usize::from(channels.get());
+    let mono = if ch == 1 {
+        samples
+    } else {
+        samples
+            .chunks_exact(ch)
+            .map(|frame| frame.iter().sum::<f32>() / ch as f32)
+            .collect()
+    };
+    Ok((mono, rate.get()))
+}
+
+/// Decodes up to `max` of audio as interleaved samples.
+/// Interleaved samples, channel count and sample rate.
+type Decoded = (Vec<f32>, NonZero<u16>, NonZero<u32>);
+
+fn decode_interleaved(path: &Path, max: Duration) -> Result<Decoded, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -102,8 +127,8 @@ pub fn decode(path: &Path) -> Result<Clip, String> {
                     .and_then(NonZero::new)
                     .ok_or("bad channel count")?;
                 let rate = NonZero::new(spec.rate()).ok_or("bad sample rate")?;
-                let secs = usize::try_from(MAX_PREVIEW.as_secs()).unwrap_or(usize::MAX);
-                let limit = secs * rate.get() as usize * usize::from(channels.get());
+                let frames = (max.as_secs_f64() * f64::from(rate.get())) as usize;
+                let limit = frames * usize::from(channels.get());
                 *format_info.insert((channels, rate, limit))
             }
         };
@@ -119,7 +144,7 @@ pub fn decode(path: &Path) -> Result<Clip, String> {
     let (channels, rate, _) = format_info.ok_or("the file has no audio")?;
     // Keep whole frames only.
     samples.truncate(samples.len() - samples.len() % usize::from(channels.get()));
-    Ok(Clip::new(samples, channels, rate))
+    Ok((samples, channels, rate))
 }
 
 /// Peak level of interleaved `samples` in `buckets` equal slices of time.
@@ -402,6 +427,24 @@ mod tests {
         assert!(!clip.peaks.is_empty());
         let peak = clip.peaks[0];
         assert!((peak - 0.5).abs() < 0.01, "{peak}");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn decode_mono_caps_length() {
+        let path = std::env::temp_dir().join(format!("cratedig-long-{}.wav", std::process::id()));
+        let rate = 8000;
+        let samples: Vec<i16> = (0..rate * 40).map(|i| ((i % 100) as i16 - 50) * 100).collect();
+        write_wav(&path, rate, 1, &samples);
+        let (mono, r) = decode_mono(&path, Duration::from_secs(30)).unwrap();
+        assert_eq!(r, rate);
+        assert_eq!(mono.len(), rate as usize * 30);
+        // Stereo is mixed down to one channel.
+        let stereo: Vec<i16> = (0..rate * 2).flat_map(|_| [1000_i16, 3000]).collect();
+        write_wav(&path, rate, 2, &stereo);
+        let (mono, _) = decode_mono(&path, Duration::from_secs(30)).unwrap();
+        assert_eq!(mono.len(), rate as usize * 2);
+        assert!((mono[10] - 2000.0 / 32768.0).abs() < 1e-3, "{}", mono[10]);
         std::fs::remove_file(path).unwrap();
     }
 
