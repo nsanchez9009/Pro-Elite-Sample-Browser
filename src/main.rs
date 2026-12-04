@@ -31,8 +31,12 @@ fn main() -> eframe::Result {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("cratedig")
             .with_inner_size([960.0, 640.0])
-            .with_min_inner_size([520.0, 320.0])
+            .with_min_inner_size([260.0, 320.0])
             .with_drag_and_drop(true),
+        // Window size and place, kept with the rest of our data. eframe moves
+        // the window back on screen if its monitor is gone.
+        persist_window: true,
+        persistence_path: store::data_dir().map(|d| d.join("window.ron")),
         ..Default::default()
     };
     eframe::run_native(

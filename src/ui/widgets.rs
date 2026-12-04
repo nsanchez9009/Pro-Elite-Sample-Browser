@@ -195,6 +195,42 @@ pub(super) fn loop_button(ui: &mut Ui, on: bool) -> egui::Response {
     resp
 }
 
+/// A pushpin; lit while the window is kept on top.
+pub(super) fn pin_button(ui: &mut Ui, on: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0, 18.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let (fill, color) = match (on, resp.hovered()) {
+            (true, _) => (theme::SELECTED, theme::SELECTED_TEXT),
+            (false, true) => (theme::TAG_HOVER, theme::TEXT),
+            (false, false) => (theme::TAG_BG, theme::DIM),
+        };
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(3), fill);
+        let c = rect.center();
+        // Head, flared collar, then the needle.
+        p.rect_filled(
+            Rect::from_min_max(c + Vec2::new(-2.5, -6.0), c + Vec2::new(2.5, -4.5)),
+            CornerRadius::ZERO,
+            color,
+        );
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                c + Vec2::new(-1.5, -4.5),
+                c + Vec2::new(1.5, -4.5),
+                c + Vec2::new(4.0, 1.0),
+                c + Vec2::new(-4.0, 1.0),
+            ],
+            color,
+            Stroke::NONE,
+        ));
+        p.line_segment(
+            [c + Vec2::new(0.0, 1.0), c + Vec2::new(0.0, 6.5)],
+            Stroke::new(1.4, color),
+        );
+    }
+    resp
+}
+
 /// A heart centred on `c`, `r` wide each side; outlined unless `filled`.
 pub(super) fn draw_heart(p: &egui::Painter, c: Pos2, r: f32, color: Color32, filled: bool) {
     // The classic heart curve, sampled; y points down on screen.

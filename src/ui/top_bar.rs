@@ -1,9 +1,9 @@
-//! Search, analysis progress, the gear, and the Settings window.
+//! Search, analysis progress, the pin and gear, and the Settings window.
 
 use super::*;
 
 impl App {
-    pub(super) fn top_bar(&mut self, ui: &mut Ui) {
+    pub(super) fn top_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             let count = if self.loaded {
                 let n = self.visible.len();
@@ -37,6 +37,15 @@ impl App {
                     if self.settings_open {
                         self.devices = crate::audio::output_devices();
                     }
+                }
+                ui.add_space(4.0);
+                let pin_tip = if self.settings.pin {
+                    "Kept on top of other windows (click to stop)"
+                } else {
+                    "Keep on top of other windows"
+                };
+                if pin_button(ui, self.settings.pin).on_hover_text(pin_tip).clicked() {
+                    actions.push(Action::TogglePin);
                 }
                 ui.add_space(4.0);
                 if let Some((done, total)) = self.analysis {

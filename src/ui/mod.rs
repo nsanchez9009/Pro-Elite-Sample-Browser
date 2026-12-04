@@ -65,6 +65,8 @@ enum Action {
     /// Play the selected sample from this fraction of its length.
     PlayAt(f32),
     RemovePlace(usize),
+    /// Keep the window above other apps, or stop.
+    TogglePin,
 }
 
 struct Files {
@@ -169,6 +171,8 @@ impl App {
                 status = Some(format!("Couldn't read your settings: {e}"));
                 Settings::default()
             });
+        cc.egui_ctx
+            .send_viewport_cmd(egui::ViewportCommand::WindowLevel(window_level(settings.pin)));
         let mut preview = Preview::default();
         preview.set_looping(settings.loop_playback);
         if let Some(name) = &settings.output_device {
@@ -416,7 +420,7 @@ impl App {
         self.select(self.visible[pos], true);
     }
 
-    fn apply(&mut self, action: Action, frame: &eframe::Frame) {
+    fn apply(&mut self, action: Action, ctx: &egui::Context, frame: &eframe::Frame) {
         match action {
             Action::Scope(scope) => {
                 self.scope = scope;
@@ -484,6 +488,13 @@ impl App {
                 }
             }
             Action::RemovePlace(i) => self.remove_place(i),
+            Action::TogglePin => {
+                self.settings.pin = !self.settings.pin;
+                ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(window_level(
+                    self.settings.pin,
+                )));
+                self.save_settings();
+            }
         }
     }
 
@@ -643,7 +654,7 @@ impl eframe::App for App {
 
         egui::Panel::top("top")
             .frame(panel_frame)
-            .show(ui, |ui| self.top_bar(ui));
+            .show(ui, |ui| self.top_bar(ui, &mut actions));
         egui::Panel::bottom("bottom")
             .frame(panel_frame.inner_margin(egui::Margin::symmetric(8, 2)))
             .show(ui, |ui| self.bottom_bar(ui, &mut actions));
@@ -663,7 +674,7 @@ impl eframe::App for App {
             self.settings_window(&ctx);
         }
         for action in actions {
-            self.apply(action, frame);
+            self.apply(action, &ctx, frame);
         }
         // Actions may have changed the scope or selection; draw it now rather
         // than on the next input.
@@ -674,6 +685,26 @@ impl eframe::App for App {
     }
 }
 
+/// How the window sits among other apps' windows.
+fn window_level(pin: bool) -> egui::WindowLevel {
+    if pin {
+        egui::WindowLevel::AlwaysOnTop
+    } else {
+        egui::WindowLevel::Normal
+    }
+}
+
 fn search_id() -> Id {
     Id::unique("search")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_level_follows_pin() {
+        assert_eq!(window_level(true), egui::WindowLevel::AlwaysOnTop);
+        assert_eq!(window_level(false), egui::WindowLevel::Normal);
+    }
 }
