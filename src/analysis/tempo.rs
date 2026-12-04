@@ -12,10 +12,23 @@ pub const KEY_MIN_MARGIN: f32 = 0.05;
 const SNAP_RANGE: std::ops::RangeInclusive<f32> = 70.0..=180.0;
 const SNAP_TOLERANCE: f32 = 0.02;
 
+/// Audio shorter than this is repeated before tempo detection.
+const MIN_TEMPO_S: f32 = 8.0;
+
 /// Tempo in BPM, and key with its margin of confidence.
 pub fn tempo_and_key(mono: &[f32], rate: u32) -> (Option<f32>, Option<(Key, f32)>) {
     let Ok(cfg) = Config::builder().only([Analysis::Tempo, Analysis::Key]).build() else {
         return (None, None);
+    };
+    // bpm-key needs about six seconds; a loop repeats seamlessly, so play it
+    // a few times over, as a DAW would.
+    let tiled: Vec<f32>;
+    let mono = if !mono.is_empty() && (mono.len() as f32) < MIN_TEMPO_S * rate as f32 {
+        let reps = (MIN_TEMPO_S * rate as f32 / mono.len() as f32).ceil() as usize;
+        tiled = mono.repeat(reps);
+        &tiled[..]
+    } else {
+        mono
     };
     let Ok(f) = bpm_key::analyze(mono, 1, rate, &cfg) else {
         return (None, None);
@@ -97,6 +110,17 @@ mod tests {
         let (bpm, _) = tempo_and_key(&x, synth::RATE);
         let bpm = snap_bpm(bpm.expect("a tempo"), x.len() as f32 / synth::RATE as f32);
         assert!((bpm - 120.0).abs() <= 2.4, "{bpm}");
+    }
+
+    #[test]
+    fn detects_tempo_of_short_loops() {
+        // One bar: shorter than the six seconds bpm-key needs on its own.
+        for bpm in [90.0, 140.0, 174.0] {
+            let x = synth::click_loop(bpm, 1);
+            let (got, _) = tempo_and_key(&x, synth::RATE);
+            let got = snap_bpm(got.expect("a tempo"), x.len() as f32 / synth::RATE as f32);
+            assert!((got - bpm).abs() <= 0.02 * bpm, "{bpm}: {got}");
+        }
     }
 
     #[test]

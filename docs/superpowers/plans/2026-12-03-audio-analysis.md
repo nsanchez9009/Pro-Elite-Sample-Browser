@@ -260,7 +260,7 @@
 
 **Interfaces:**
 - Produces: `#[test] #[ignore] fn eval_library()` reading the folder from env `CRATEDIG_EVAL_DIR`; groups files by top-level pack folder; for each pack, fits `Model` on the *other* packs' name-labelled features; reports per-category precision/recall (audio only, vs file-name `near` categories, excluding abstentions), loop-vs-one-shot accuracy (vs name kind), BPM accuracy (vs name BPM, ±2 %, half/double = wrong), and files/second. Prints a confusion table.
-- [ ] **Step 1:** Implement the eval test; run `CRATEDIG_EVAL_DIR="/Volumes/Crucial X9/@PACKS" cargo test --release eval_library -- --ignored --nocapture`; record the baseline numbers in the commit message.
+- [ ] **Step 1:** Implement the eval test; run `CRATEDIG_EVAL_DIR="/Volumes/External SSD/Samples" cargo test --release eval_library -- --ignored --nocapture`; record the baseline numbers in the commit message.
 - [ ] **Step 2:** Tune `rule_scores`/`rule_kind` thresholds, judging rules on packs not used while tuning, until the Global Constraints targets are met (or report which miss and by how much).
 - [ ] **Step 3:** Update `README.md` (analysis, multiple tags, dice, Settings, data files) and `CLAUDE.md` (status, code map, `ANALYSIS_VERSION` rule).
 - [ ] **Step 4:** `cargo fmt && cargo clippy --all-targets && cargo test` pass.

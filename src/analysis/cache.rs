@@ -19,7 +19,7 @@ use crate::scan::{Reader, invalid, put_str, put_u32};
 
 /// Bump whenever `extract`, tempo or key detection changes what they output:
 /// an old cache is then dropped and everything is analyzed again.
-pub const ANALYSIS_VERSION: u32 = 1;
+pub const ANALYSIS_VERSION: u32 = 2;
 
 const MAGIC: &[u8; 4] = b"CDAN";
 const FORMAT: u32 = 1;
@@ -149,6 +149,19 @@ const SCALES: [Scale; FEATURE_COUNT] = {
         L(0.0, 1.0),        // onset_regularity
         L(0.0, 1.0),        // level_evenness
         L(0.0, 1.0),        // loop_fit
+        L(-40.0, 40.0),     // mfcc 1
+        L(-40.0, 40.0),
+        L(-40.0, 40.0),
+        L(-40.0, 40.0),
+        L(-40.0, 40.0),
+        L(-40.0, 40.0),
+        L(-40.0, 40.0),
+        L(-40.0, 40.0),
+        L(-40.0, 40.0),
+        L(-40.0, 40.0),
+        L(-40.0, 40.0),
+        L(-40.0, 40.0),
+        L(-40.0, 40.0), // mfcc 13
     ]
 };
 

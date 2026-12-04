@@ -3,6 +3,8 @@
 
 pub mod cache;
 pub mod classify;
+#[cfg(test)]
+mod eval;
 pub mod features;
 pub mod tempo;
 
@@ -16,10 +18,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::library::SampleId;
-use crate::naming::{Kind, NameTags, Tags, name_tags};
+use crate::naming::{NameTags, Tags, name_tags};
 use crate::store;
 use cache::{Packed, Record};
-use classify::{AudioResult, Model, combine, rule_kind};
+use classify::{AudioResult, Model, combine};
 
 /// How much of each file is listened to.
 const MAX_LISTEN: Duration = Duration::from_secs(30);
@@ -255,13 +257,23 @@ impl Queue {
     }
 }
 
+/// Shortest file that could be a loop: one bar at 180 BPM is 1.33 s.
+const MIN_LOOP_S: f32 = 1.2;
+
+/// Whether to measure tempo and key. Not gated on the rules' loop guess: the
+/// name can still make a long file a loop, and `combine` drops the BPM of
+/// anything that ends up a one-shot.
+fn wants_tempo(f: &features::Features) -> bool {
+    f.duration_s >= MIN_LOOP_S || f.loop_fit > 0.8
+}
+
 /// Decodes and measures one file; `None` if it can't be read.
 fn listen(path: &Path, mono: &mut Vec<f32>, decoded: &AtomicUsize) -> Option<Packed> {
     let rate = crate::audio::decode_mono_into(path, MAX_LISTEN, mono).ok()?;
     let mono = &mono[..];
     decoded.fetch_add(1, Ordering::Relaxed);
     let features = features::extract(mono, rate);
-    let (bpm, key) = if rule_kind(&features).0 == Kind::Loop || features.loop_fit > 0.8 {
+    let (bpm, key) = if wants_tempo(&features) {
         tempo::tempo_and_key(mono, rate)
     } else {
         (None, None)
@@ -550,7 +562,23 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::analysis::features::synth;
+    use crate::analysis::classify::rule_kind;
+    use crate::analysis::features::{Features, synth};
+    use crate::naming::Kind;
+
+    #[test]
+    fn tempo_runs_on_anything_long_enough_to_be_a_loop() {
+        // A held note sounds like a one-shot to the rules, but a file this long
+        // may still be named a loop; the name decides later.
+        let held = Features {
+            duration_s: 2.0,
+            ..Features::default()
+        };
+        assert_eq!(rule_kind(&held).0, Kind::OneShot);
+        assert!(wants_tempo(&held));
+        let kick = features::extract(&synth::kick(), synth::RATE);
+        assert!(!wants_tempo(&kick));
+    }
 
     fn write_wav(path: &Path, samples: &[f32]) {
         let data: Vec<u8> = samples

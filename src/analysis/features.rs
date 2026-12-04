@@ -5,7 +5,12 @@ use std::sync::Arc;
 
 use realfft::{RealFftPlanner, RealToComplex};
 
-pub const FEATURE_COUNT: usize = 24;
+/// Mel-frequency cepstral coefficients kept (c1..c13; c0 is just level).
+pub const MFCC: usize = 13;
+
+pub const FEATURE_COUNT: usize = 24 + MFCC;
+
+const MEL_BANDS: usize = 26;
 
 /// Upper edges of the energy bands, in Hz; the last band runs to Nyquist.
 pub const BAND_EDGES: [f32; 4] = [60.0, 250.0, 1000.0, 5000.0];
@@ -56,11 +61,15 @@ pub struct Features {
     /// 0..1, how well the onsets sit on a 16th-note grid of a whole-bar
     /// tempo (4/4, 70–180 BPM).
     pub loop_fit: f32,
+    /// Spectral shape (timbre): energy-weighted mean MFCCs c1..c13 over the
+    /// sounding frames. Independent of level.
+    pub mfcc: [f32; MFCC],
 }
 
 impl Features {
     pub fn to_array(self) -> [f32; FEATURE_COUNT] {
         let f = self;
+        let m = f.mfcc;
         [
             f.duration_s,
             f.attack_s,
@@ -86,6 +95,19 @@ impl Features {
             f.onset_regularity,
             f.level_evenness,
             f.loop_fit,
+            m[0],
+            m[1],
+            m[2],
+            m[3],
+            m[4],
+            m[5],
+            m[6],
+            m[7],
+            m[8],
+            m[9],
+            m[10],
+            m[11],
+            m[12],
         ]
     }
 
@@ -111,6 +133,7 @@ impl Features {
             onset_regularity: a[21],
             level_evenness: a[22],
             loop_fit: a[23],
+            mfcc: std::array::from_fn(|i| a[24 + i]),
         }
     }
 }
@@ -284,6 +307,8 @@ fn spectrum(mono: &[f32], rate: u32, f: &mut Features) -> Vec<f32> {
     let mut flux_curve = Vec::new();
     let (mut flat_sum, mut flat_weight) = (0.0_f64, 0.0_f64);
     let mut power = vec![0.0_f32; bins];
+    let mel = MelBank::new(rate, bins);
+    let mut mfcc_sum = [0.0_f64; MFCC];
 
     let frames = if mono.len() <= FFT {
         1
@@ -316,6 +341,9 @@ fn spectrum(mono: &[f32], rate: u32, f: &mut Features) -> Vec<f32> {
         if frame_energy > 1e-9 {
             flat_sum += f64::from(local_flatness(&power)) * frame_energy;
             flat_weight += frame_energy;
+            for (acc, c) in mfcc_sum.iter_mut().zip(mel.cepstrum(&power, frame_energy)) {
+                *acc += f64::from(c) * frame_energy;
+            }
         }
     }
 
@@ -345,11 +373,76 @@ fn spectrum(mono: &[f32], rate: u32, f: &mut Features) -> Vec<f32> {
     }
     if flat_weight > 0.0 {
         f.flatness = (flat_sum / flat_weight) as f32;
+        for (dst, acc) in f.mfcc.iter_mut().zip(mfcc_sum) {
+            *dst = (acc / flat_weight) as f32;
+        }
     }
     f.flux = flux_curve.iter().sum::<f32>() / (flux_curve.len() * bins) as f32;
     let crossings = mono.windows(2).filter(|w| (w[0] >= 0.0) != (w[1] >= 0.0)).count();
     f.zcr = crossings as f32 / mono.len() as f32;
     flux_curve
+}
+
+/// Triangular mel filters from 30 Hz to 16 kHz (or Nyquist).
+struct MelBank {
+    /// Per band: (first bin, weights).
+    bands: Vec<(usize, Vec<f32>)>,
+}
+
+impl MelBank {
+    fn new(rate: u32, bins: usize) -> Self {
+        let mel = |hz: f32| 2595.0 * (1.0 + hz / 700.0).log10();
+        let hz = |m: f32| 700.0 * (10f32.powf(m / 2595.0) - 1.0);
+        let hz_per_bin = rate as f32 / ((bins - 1) * 2) as f32;
+        let (lo, hi) = (mel(30.0), mel(16_000.0_f32.min(rate as f32 / 2.0)));
+        let edges: Vec<f32> = (0..MEL_BANDS + 2)
+            .map(|i| hz(lo + (hi - lo) * i as f32 / (MEL_BANDS + 1) as f32) / hz_per_bin)
+            .collect();
+        let bands = (0..MEL_BANDS)
+            .map(|b| {
+                let (l, c, r) = (edges[b], edges[b + 1], edges[b + 2]);
+                let first = l.floor().max(0.0) as usize;
+                let last = (r.ceil() as usize).min(bins - 1);
+                let w = (first..=last)
+                    .map(|k| {
+                        let k = k as f32;
+                        if k <= c {
+                            (k - l) / (c - l).max(1e-6)
+                        } else {
+                            (r - k) / (r - c).max(1e-6)
+                        }
+                        .max(0.0)
+                    })
+                    .collect();
+                (first, w)
+            })
+            .collect();
+        Self { bands }
+    }
+
+    /// c1..c13 of one power spectrum. The log floor is relative to the
+    /// frame's energy, so the result doesn't depend on level.
+    fn cepstrum(&self, power: &[f32], frame_energy: f64) -> [f32; MFCC] {
+        let floor = (frame_energy * 1e-8) as f32 + f32::MIN_POSITIVE;
+        let logs: Vec<f32> = self
+            .bands
+            .iter()
+            .map(|(first, w)| {
+                let e: f32 = w.iter().zip(&power[*first..]).map(|(a, p)| a * p).sum();
+                (e + floor).ln()
+            })
+            .collect();
+        let m = MEL_BANDS as f32;
+        std::array::from_fn(|i| {
+            let n = (i + 1) as f32;
+            let sum: f32 = logs
+                .iter()
+                .enumerate()
+                .map(|(j, l)| l * (std::f32::consts::PI * n * (j as f32 + 0.5) / m).cos())
+                .sum();
+            sum * (2.0 / m).sqrt()
+        })
+    }
 }
 
 /// Noisiness that ignores the overall tilt of the spectrum: the ratio of
@@ -705,6 +798,40 @@ mod tests {
             assert!(f.to_array().iter().all(|v| v.is_finite()), "{f:?}");
             assert_eq!(f.onset_count, 0.0);
         }
+    }
+
+    #[test]
+    fn mfcc_describes_timbre_not_level() {
+        let k = extract(&kick(), RATE);
+        let quiet: Vec<f32> = kick().iter().map(|s| s * 0.25).collect();
+        let q = extract(&quiet, RATE);
+        for i in 0..MFCC {
+            assert!(
+                (k.mfcc[i] - q.mfcc[i]).abs() < 0.05,
+                "c{}: {} vs {}",
+                i + 1,
+                k.mfcc[i],
+                q.mfcc[i]
+            );
+        }
+        let h = extract(&hat(), RATE);
+        let d: f32 = k
+            .mfcc
+            .iter()
+            .zip(&h.mfcc)
+            .map(|(a, b)| (a - b).powi(2))
+            .sum::<f32>()
+            .sqrt();
+        assert!(d > 5.0, "kick and hat too alike: {d}");
+        assert!(
+            k.mfcc
+                .iter()
+                .chain(&h.mfcc)
+                .all(|v| v.is_finite() && v.abs() < 40.0),
+            "{:?} {:?}",
+            k.mfcc,
+            h.mfcc
+        );
     }
 
     #[test]

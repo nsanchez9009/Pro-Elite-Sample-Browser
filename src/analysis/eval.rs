@@ -1,0 +1,281 @@
+//! Accuracy of audio-only tagging against what file names say, on a real
+//! library. Reads features from the app's analysis cache (run the app on the
+//! library first), so tuning rules takes seconds, not a re-decode.
+//!
+//!   CRATEDIG_EVAL_DIR="/path/to/library" cargo test --release eval_library -- --ignored --nocapture
+//!
+//! Optional: CRATEDIG_EVAL_CACHE=path/to/analysis.bin (default: the app's).
+//! Scored per pack (top-level folder): the learned model for a pack is fitted
+//! on the other packs only.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use super::cache::{self, Packed};
+use super::classify::{Model, combine, rule_kind, rule_scores};
+use crate::naming::{Category, CategorySet, Kind, NameTags, name_tags};
+
+/// Categories the targets cover: drums, 808 and bass.
+const SCORED: [Category; 9] = [
+    Category::Kick,
+    Category::Snare,
+    Category::Clap,
+    Category::HiHat,
+    Category::Cymbal,
+    Category::Tom,
+    Category::Percussion,
+    Category::Bass808,
+    Category::Bass,
+];
+
+struct Sample {
+    pack: usize,
+    name: NameTags,
+    packed: Packed,
+}
+
+#[derive(Default)]
+struct Tally {
+    right: usize,
+    total: usize,
+    abstained: usize,
+}
+
+impl Tally {
+    fn add(&mut self, guess: Option<bool>) {
+        match guess {
+            Some(ok) => {
+                self.total += 1;
+                self.right += usize::from(ok);
+            }
+            None => self.abstained += 1,
+        }
+    }
+
+    fn show(&self, what: &str) {
+        let pct = |a: usize, b: usize| if b == 0 { 0.0 } else { 100.0 * a as f64 / b as f64 };
+        println!(
+            "{what:<28} {:>6.1} % right of {:>7} answered; abstained on {:>6} ({:.1} %)",
+            pct(self.right, self.total),
+            self.total,
+            self.abstained,
+            pct(self.abstained, self.total + self.abstained),
+        );
+    }
+}
+
+fn load() -> Vec<Sample> {
+    let dir = std::env::var_os("CRATEDIG_EVAL_DIR")
+        .map(PathBuf::from)
+        .expect("set CRATEDIG_EVAL_DIR");
+    let cache_file = std::env::var_os("CRATEDIG_EVAL_CACHE")
+        .map(PathBuf::from)
+        .or_else(|| crate::store::data_dir().map(|d| d.join("analysis.bin")))
+        .expect("no analysis cache");
+    let (roots, records) = cache::decode(&std::fs::read(&cache_file).expect("read the analysis cache"))
+        .expect("decode the analysis cache");
+    let root = roots
+        .iter()
+        .position(|r| *r == dir)
+        .expect("the cache has no results for CRATEDIG_EVAL_DIR");
+    let mut packs: HashMap<String, usize> = HashMap::new();
+    records
+        .iter()
+        .filter(|r| usize::from(r.root) == root)
+        .map(|r| {
+            let top = r.rel_path.split('/').next().unwrap_or_default().to_owned();
+            let next = packs.len();
+            Sample {
+                pack: *packs.entry(top).or_insert(next),
+                name: name_tags(&r.rel_path),
+                packed: r.packed(),
+            }
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "needs a real, analyzed library"]
+fn eval_library() {
+    let samples = load();
+    let packs = samples.iter().map(|s| s.pack).max().map_or(0, |m| m + 1);
+    println!("{} samples in {packs} packs", samples.len());
+    let audio: Vec<_> = samples.iter().map(|s| s.packed.audio()).collect();
+
+    let (mut drums, mut kind, mut bpm) = (Tally::default(), Tally::default(), Tally::default());
+    let mut variants: [Tally; 2] = Default::default();
+    let mut confident: [Tally; 2] = Default::default();
+    let mut bpm_why = [0usize; 4]; // missing, right, half/double, other
+    let mut per: HashMap<Category, (Tally, usize)> = HashMap::new(); // (recall tally, predicted count)
+    let mut confusion: HashMap<(Category, Option<Category>), usize> = HashMap::new();
+
+    for pack in 0..packs {
+        let model = Model::fit(
+            samples
+                .iter()
+                .zip(&audio)
+                .filter(|(s, _)| s.pack != pack && !s.name.near.is_empty())
+                .map(|(s, a)| (&a.features, s.name.near)),
+        );
+        for (s, a) in samples.iter().zip(&audio).filter(|(s, _)| s.pack == pack) {
+            if let [t] = s.name.near.iter().collect::<Vec<_>>()[..]
+                && SCORED.contains(&t)
+            {
+                let argmax = |p: [Option<f32>; 17]| {
+                    Category::ALL
+                        .into_iter()
+                        .filter_map(|c| Some((c, p[c as usize]?)))
+                        .max_by(|a, b| a.1.total_cmp(&b.1))
+                };
+                let rules = rule_scores(&a.features);
+                let rule_best = Category::ALL
+                    .into_iter()
+                    .map(|c| (c, rules[c as usize]))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .filter(|b| b.1 > 0.0);
+                for (i, guess) in [argmax(model.probs(&a.features)), rule_best]
+                    .into_iter()
+                    .enumerate()
+                {
+                    variants[i].add(guess.map(|(g, _)| g == t));
+                    if let Some((g, p)) = guess
+                        && p >= 0.5
+                    {
+                        confident[i].add(Some(g == t));
+                    } else {
+                        confident[i].add(None);
+                    }
+                }
+            }
+            let heard = combine(&NameTags::default(), Some(a), Some(&model));
+            // Categories: samples named as exactly one scored category.
+            let truth: Vec<Category> = s.name.near.iter().collect();
+            if let [t] = truth[..]
+                && SCORED.contains(&t)
+            {
+                let guess = heard.primary;
+                drums.add(guess.map(|g| s.name.near.contains(g) || heard.categories.contains(t)));
+                *confusion.entry((t, guess)).or_default() += 1;
+                per.entry(t)
+                    .or_default()
+                    .0
+                    .add(guess.map(|_| heard.categories.contains(t)));
+            }
+            for c in heard.categories.iter() {
+                if !s.name.near.is_empty() {
+                    per.entry(c).or_default().1 += 1;
+                }
+            }
+            // Kind: samples whose names say loop or one-shot.
+            if s.name.kind != Kind::Unknown {
+                let (k, conf) = rule_kind(&a.features);
+                kind.add((k != Kind::Unknown && conf >= 0.6).then_some(k == s.name.kind));
+            }
+            // Tempo: loops with a tempo in their name.
+            if let Some(want) = s.name.bpm
+                && s.name.kind != Kind::OneShot
+            {
+                let want = f32::from(want);
+                bpm.add(Some(a.bpm.is_some_and(|got| (got - want).abs() <= 0.02 * want)));
+                match a.bpm {
+                    None => bpm_why[0] += 1,
+                    Some(got) if (got - want).abs() <= 0.02 * want => bpm_why[1] += 1,
+                    Some(got)
+                        if (got * 2.0 - want).abs() <= 0.02 * want
+                            || (got / 2.0 - want).abs() <= 0.02 * want =>
+                    {
+                        bpm_why[2] += 1
+                    }
+                    Some(_) => bpm_why[3] += 1,
+                }
+            }
+        }
+    }
+
+    println!();
+    drums.show("drums + 808/bass (primary)");
+    variants[0].show("  model argmax");
+    variants[1].show("  rules argmax");
+    confident[0].show("  model p>=0.5");
+    confident[1].show("  rules >=0.5");
+    kind.show("loop vs one-shot");
+    bpm.show("bpm within 2 % (missing = wrong)");
+    println!(
+        "  bpm: missing {} right {} half/double {} other {}",
+        bpm_why[0], bpm_why[1], bpm_why[2], bpm_why[3]
+    );
+    println!("\nper category: recall | precision-ish (named samples tagged with it that were named it)");
+    for c in SCORED.iter().chain(&[Category::Pad, Category::Fx]) {
+        if let Some((t, _)) = per.get(c) {
+            let correct_tags = confusion
+                .iter()
+                .filter(|((t2, g), _)| t2 == c && *g == Some(*c))
+                .map(|(_, n)| n)
+                .sum::<usize>();
+            let predicted = per.get(c).map_or(0, |p| p.1);
+            println!(
+                "  {:<12} recall {:>5.1} % ({}/{}, {} abstained)   tagged {:>6}, primary-correct {:>6}",
+                c.label(),
+                100.0 * t.right as f64 / t.total.max(1) as f64,
+                t.right,
+                t.total,
+                t.abstained,
+                predicted,
+                correct_tags,
+            );
+        }
+    }
+    println!("\nconfusion (named → heard primary), top 30:");
+    let mut rows: Vec<_> = confusion
+        .into_iter()
+        .filter(|((t, g), _)| Some(*t) != *g)
+        .collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.1));
+    for ((t, g), n) in rows.into_iter().take(30) {
+        println!(
+            "  {:<12} → {:<12} {n}",
+            t.label(),
+            g.map_or("(nothing)", Category::label)
+        );
+    }
+    let _ = CategorySet::empty();
+}
+
+/// Analyzes CRATEDIG_EVAL_DIR into CRATEDIG_EVAL_CACHE (required, so the
+/// app's own cache is never touched) and prints the rate.
+#[test]
+#[ignore]
+fn eval_analyze() {
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    use super::{AnalysisEvent, Analyzer, WorkItem};
+
+    let dir = PathBuf::from(std::env::var_os("CRATEDIG_EVAL_DIR").expect("set CRATEDIG_EVAL_DIR"));
+    let out = PathBuf::from(std::env::var_os("CRATEDIG_EVAL_CACHE").expect("set CRATEDIG_EVAL_CACHE"));
+    let scan = crate::scan::scan(std::slice::from_ref(&dir), &[], &AtomicBool::new(false)).expect("scan");
+    let items: Vec<WorkItem> = (0..)
+        .zip(scan.entries)
+        .map(|(id, e)| WorkItem {
+            id,
+            root: e.root,
+            rel_path: e.rel_path,
+            size: e.size,
+            mtime: e.mtime,
+        })
+        .collect();
+    let total = items.len();
+    let mut analyzer = Analyzer::new(out, || {});
+    let started = Instant::now();
+    analyzer.start(vec![dir], items);
+    loop {
+        match analyzer.poll() {
+            Some(AnalysisEvent::Finished) => break,
+            Some(AnalysisEvent::Failed(e)) => panic!("analysis failed: {e}"),
+            Some(_) => {}
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    let secs = started.elapsed().as_secs_f64();
+    println!("{total} files in {secs:.0} s: {:.0} files/s", total as f64 / secs);
+}

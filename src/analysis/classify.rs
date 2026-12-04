@@ -144,27 +144,19 @@ pub fn rule_scores(f: &Features) -> [f32; 17] {
 }
 
 // ---------------------------------------------------------------------------
-// Learned model: one diagonal Gaussian per category, fitted on the user's own
-// clearly named samples.
+// Learned model: softmax regression on the user's own clearly named samples,
+// over standardized features and their squares.
 
 /// A category needs this many examples to be modelled.
 const MIN_EXAMPLES: usize = 40;
-const VARIANCE_FLOOR: f32 = 1e-3;
-/// Softens the likelihoods: features are far from independent, so the raw
-/// naive-Bayes product is wildly overconfident.
-const TEMPERATURE: f32 = 4.0;
 /// Features that span orders of magnitude; modelled on a log scale.
 const LOG_SCALED: [usize; 8] = [0, 1, 2, 11, 12, 16, 19, 20];
+/// Passes over the examples per fit.
+const EPOCHS: usize = 20;
+/// Small libraries still get this many gradient steps.
+const MIN_STEPS: usize = 300;
 
 type Vector = [f32; FEATURE_COUNT];
-
-#[derive(Clone, Debug, Default)]
-pub struct Model {
-    mean: Vector,
-    scale: Vector,
-    /// (category, mean, variance) in standardized space.
-    classes: Vec<(Category, Vector, Vector)>,
-}
 
 fn transformed(f: &Features) -> Vector {
     let mut a = f.to_array();
@@ -174,67 +166,135 @@ fn transformed(f: &Features) -> Vector {
     a
 }
 
+#[derive(Clone, Debug)]
+pub struct Model {
+    mean: Vector,
+    scale: Vector,
+    classes: Vec<Category>,
+    /// Per class: weights for [x, x², 1].
+    weights: Vec<Vec<f32>>,
+}
+
+const LIN_DIM: usize = 2 * FEATURE_COUNT + 1;
+/// Examples per gradient step.
+const BATCH: usize = 256;
+
 impl Model {
-    pub fn fit<'a>(examples: impl IntoIterator<Item = (&'a Features, CategorySet)>) -> Self {
-        let data: Vec<(Vector, CategorySet)> =
-            examples.into_iter().map(|(f, c)| (transformed(f), c)).collect();
-        let n = data.len().max(1) as f32;
-        let mut mean = [0.0; FEATURE_COUNT];
-        let mut scale = [0.0; FEATURE_COUNT];
-        for (x, _) in &data {
-            for i in 0..FEATURE_COUNT {
-                mean[i] += x[i] / n;
-            }
+    fn inputs(&self, f: &Features) -> [f32; LIN_DIM] {
+        let x = transformed(f);
+        let mut v = [0.0; LIN_DIM];
+        for i in 0..FEATURE_COUNT {
+            let z = ((x[i] - self.mean[i]) / self.scale[i]).clamp(-6.0, 6.0);
+            v[i] = z;
+            v[FEATURE_COUNT + i] = z * z / 4.0;
         }
-        for (x, _) in &data {
-            for i in 0..FEATURE_COUNT {
-                scale[i] += (x[i] - mean[i]).powi(2) / n;
-            }
-        }
-        for v in &mut scale {
-            *v = if *v > 1e-12 { v.sqrt() } else { 1.0 };
-        }
-        let mut model = Self {
-            mean,
-            scale,
-            classes: Vec::new(),
-        };
-        for c in Category::ALL {
-            let members: Vec<Vector> = data
-                .iter()
-                .filter(|(_, cs)| cs.contains(c))
-                .map(|(x, _)| model.standardize(x))
-                .collect();
-            if members.len() < MIN_EXAMPLES {
-                continue;
-            }
-            let k = members.len() as f32;
-            let mut mu = [0.0; FEATURE_COUNT];
-            let mut var = [0.0; FEATURE_COUNT];
-            for x in &members {
-                for i in 0..FEATURE_COUNT {
-                    mu[i] += x[i] / k;
-                }
-            }
-            for x in &members {
-                for i in 0..FEATURE_COUNT {
-                    var[i] += (x[i] - mu[i]).powi(2) / k;
-                }
-            }
-            for v in &mut var {
-                *v = v.max(VARIANCE_FLOOR);
-            }
-            model.classes.push((c, mu, var));
-        }
-        model
+        v[LIN_DIM - 1] = 1.0;
+        v
     }
 
-    fn standardize(&self, x: &Vector) -> Vector {
-        let mut z = [0.0; FEATURE_COUNT];
-        for i in 0..FEATURE_COUNT {
-            z[i] = (x[i] - self.mean[i]) / self.scale[i];
+    pub fn fit<'a>(examples: impl IntoIterator<Item = (&'a Features, CategorySet)>) -> Self {
+        let data: Vec<(&Features, CategorySet)> = examples.into_iter().collect();
+        let n = data.len().max(1) as f32;
+        let mut m = Self {
+            mean: [0.0; FEATURE_COUNT],
+            scale: [0.0; FEATURE_COUNT],
+            classes: Vec::new(),
+            weights: Vec::new(),
+        };
+        let xs: Vec<Vector> = data.iter().map(|(f, _)| transformed(f)).collect();
+        for x in &xs {
+            for i in 0..FEATURE_COUNT {
+                m.mean[i] += x[i] / n;
+            }
         }
-        z
+        for x in &xs {
+            for i in 0..FEATURE_COUNT {
+                m.scale[i] += (x[i] - m.mean[i]).powi(2) / n;
+            }
+        }
+        for v in &mut m.scale {
+            *v = if *v > 1e-12 { v.sqrt() } else { 1.0 };
+        }
+        m.classes = Category::ALL
+            .into_iter()
+            .filter(|&c| data.iter().filter(|(_, cs)| cs.contains(c)).count() >= MIN_EXAMPLES)
+            .collect();
+        let k = m.classes.len();
+        if k < 2 {
+            m.classes.clear();
+            return m;
+        }
+        // Rarer classes weigh more (inverse square root of frequency).
+        let freq: Vec<f32> = m
+            .classes
+            .iter()
+            .map(|&c| data.iter().filter(|(_, cs)| cs.contains(c)).count() as f32)
+            .collect();
+        let rows: Vec<([f32; LIN_DIM], Vec<f32>, f32)> = data
+            .iter()
+            .filter_map(|(f, cs)| {
+                let hits: Vec<usize> = (0..k).filter(|&j| cs.contains(m.classes[j])).collect();
+                if hits.is_empty() {
+                    return None;
+                }
+                let mut target = vec![0.0; k];
+                let mut w = 0.0;
+                for &j in &hits {
+                    target[j] = 1.0 / hits.len() as f32;
+                    w += 1.0 / freq[j].sqrt();
+                }
+                Some((m.inputs(f), target, w / hits.len() as f32))
+            })
+            .collect();
+        m.weights = vec![vec![0.0; LIN_DIM]; k];
+        // Mini-batch Adam over a deterministic shuffle.
+        let (lr, b1, b2) = (0.01_f32, 0.9_f32, 0.999_f32);
+        let mut mom = vec![vec![0.0_f32; LIN_DIM]; k];
+        let mut vel = vec![vec![0.0_f32; LIN_DIM]; k];
+        let mut grad = vec![vec![0.0_f32; LIN_DIM]; k];
+        let mut logits = vec![0.0_f32; k];
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut t = 0;
+        let epochs = EPOCHS.max(MIN_STEPS.div_ceil(rows.len().div_ceil(BATCH).max(1)));
+        for _ in 0..epochs {
+            for i in (1..order.len()).rev() {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                order.swap(i, (seed % (i as u64 + 1)) as usize);
+            }
+            for batch in order.chunks(BATCH) {
+                grad.iter_mut().for_each(|g| g.fill(0.0));
+                let wsum: f32 = batch.iter().map(|&r| rows[r].2).sum();
+                for &r in batch {
+                    let (x, target, w) = &rows[r];
+                    for (j, l) in logits.iter_mut().enumerate() {
+                        *l = m.weights[j].iter().zip(x).map(|(a, b)| a * b).sum();
+                    }
+                    let top = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                    let sum: f32 = logits.iter().map(|l| (l - top).exp()).sum();
+                    for j in 0..k {
+                        let p = (logits[j] - top).exp() / sum;
+                        let g = (p - target[j]) * w / wsum;
+                        for (gi, xi) in grad[j].iter_mut().zip(x) {
+                            *gi += g * xi;
+                        }
+                    }
+                }
+                t += 1;
+                let (c1, c2) = (1.0 - b1.powi(t), 1.0 - b2.powi(t));
+                for j in 0..k {
+                    for i in 0..LIN_DIM {
+                        let g = grad[j][i] + 1e-4 * m.weights[j][i];
+                        mom[j][i] = b1 * mom[j][i] + (1.0 - b1) * g;
+                        vel[j][i] = b2 * vel[j][i] + (1.0 - b2) * g * g;
+                        m.weights[j][i] -= lr * (mom[j][i] / c1) / ((vel[j][i] / c2).sqrt() + 1e-8);
+                    }
+                }
+            }
+        }
+        m
     }
 
     /// Probability per modelled category (summing to 1 over those);
@@ -244,26 +304,16 @@ impl Model {
         if self.classes.is_empty() {
             return out;
         }
-        let z = self.standardize(&transformed(f));
-        let ll: Vec<f32> = self
-            .classes
+        let x = self.inputs(f);
+        let logits: Vec<f32> = self
+            .weights
             .iter()
-            .map(|(_, mu, var)| {
-                let s: f32 = (0..FEATURE_COUNT)
-                    .map(|i| (z[i] - mu[i]).powi(2) / var[i] + var[i].ln())
-                    .sum();
-                -0.5 * s / TEMPERATURE
-            })
+            .map(|w| w.iter().zip(&x).map(|(a, b)| a * b).sum())
             .collect();
-        let top = ll.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        let exp: Vec<f32> = ll.iter().map(|&l| (l - top).exp()).collect();
-        let sum: f32 = exp.iter().sum();
-        for ((c, _, _), e) in self.classes.iter().zip(exp) {
-            out[*c as usize] = Some(if sum.is_finite() && sum > 0.0 {
-                e / sum
-            } else {
-                0.0
-            });
+        let top = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let sum: f32 = logits.iter().map(|l| (l - top).exp()).sum();
+        for (c, l) in self.classes.iter().zip(&logits) {
+            out[*c as usize] = Some((l - top).exp() / sum);
         }
         out
     }
