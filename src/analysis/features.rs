@@ -21,9 +21,9 @@ const MIN_DURATION: f32 = 0.02;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Features {
     pub duration_s: f32,
-    /// From first reaching -20 dB of the peak to the peak.
+    /// From first reaching -20 dB of the peak to first reaching -3 dB.
     pub attack_s: f32,
-    /// From the peak to the last moment above -40 dB of the peak.
+    /// From the end of the attack to the last moment above -40 dB of the peak.
     pub decay_s: f32,
     /// Share of the file that is silent at the end (below -60 dBFS).
     pub tail_silence: f32,
@@ -219,11 +219,31 @@ impl Envelope {
             .rposition(|&v| v >= self.peak * 0.01)
             .unwrap_or(0);
         let sounding = self.blocks.iter().rposition(|&v| v >= SILENCE).unwrap_or(0);
-        f.attack_s = self.peak_block.saturating_sub(first) as f32 * self.block_s;
-        f.decay_s = audible.saturating_sub(self.peak_block) as f32 * self.block_s;
+        let top = self
+            .blocks
+            .iter()
+            .position(|&v| v >= self.peak * 0.708)
+            .unwrap_or(first);
+        f.attack_s = top.saturating_sub(first) as f32 * self.block_s;
+        f.decay_s = audible.saturating_sub(top) as f32 * self.block_s;
         f.tail_silence = (n - 1 - sounding.min(n - 1)) as f32 / n as f32;
         let span = &self.blocks[first..=audible.max(first)];
         f.level_evenness = span.iter().filter(|&&v| v >= self.peak * 0.1).count() as f32 / span.len() as f32;
+    }
+
+    /// Whether the level really jumps at `sample` (by 2 dB or more against
+    /// the moment before), so that wobbles in a steady or fading tone don't
+    /// count as new hits.
+    fn rises_at(&self, sample: usize, rate: u32) -> bool {
+        let ms = |x: usize| x * rate as usize / 1000 / self.block_len;
+        let b = sample / self.block_len;
+        let max_of = |r: std::ops::Range<usize>| {
+            let r = r.start.min(self.blocks.len())..r.end.min(self.blocks.len());
+            self.blocks[r].iter().fold(0.0_f32, |m, &v| m.max(v))
+        };
+        let after = max_of(b..b + ms(30).max(1));
+        let before = max_of(b.saturating_sub(ms(40))..b.saturating_sub(ms(10)));
+        after >= before * 1.25
     }
 
     /// The first moment in samples `from..from + len` where the level gets
@@ -501,7 +521,9 @@ fn onset_times(flux: &[f32], env: &Envelope, rate: u32) -> Vec<f32> {
         if is_peak && last.is_none_or(|l| i - l >= min_gap) {
             last = Some(i);
             let sample = env.rise_in(i * HOP, FFT);
-            out.push(sample as f32 / rate as f32);
+            if env.rises_at(sample, rate) {
+                out.push(sample as f32 / rate as f32);
+            }
         }
     }
     out

@@ -221,7 +221,7 @@ impl Category {
     }
 
     /// Single drum hits default to one-shots when nothing else says otherwise.
-    const fn is_drum_hit(self) -> bool {
+    pub const fn is_drum_hit(self) -> bool {
         matches!(self.group(), Group::Drums)
     }
 
