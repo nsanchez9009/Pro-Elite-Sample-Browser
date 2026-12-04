@@ -230,6 +230,39 @@ pub(super) fn scope_button(ui: &mut Ui, text: &str) -> egui::Response {
     resp
 }
 
+/// A tab on the window's right edge with a chevron pointing right (widen)
+/// or left (back).
+pub(super) fn edge_tab(ui: &mut Ui, size: Vec2, right: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let (fill, color) = if resp.hovered() {
+            (theme::pal().tag_hover, theme::pal().text)
+        } else {
+            (theme::pal().tag_bg, theme::pal().dim)
+        };
+        let p = ui.painter();
+        let corners = CornerRadius {
+            nw: 4,
+            sw: 4,
+            ne: 0,
+            se: 0,
+        };
+        p.rect_filled(rect, corners, fill);
+        let c = rect.center();
+        let dir = if right { 1.0 } else { -1.0 };
+        let stroke = Stroke::new(1.6, color);
+        p.line_segment(
+            [c + Vec2::new(-2.0 * dir, -4.0), c + Vec2::new(2.0 * dir, 0.0)],
+            stroke,
+        );
+        p.line_segment(
+            [c + Vec2::new(2.0 * dir, 0.0), c + Vec2::new(-2.0 * dir, 4.0)],
+            stroke,
+        );
+    }
+    resp
+}
+
 /// A pushpin; lit while the window is kept on top.
 pub(super) fn pin_button(ui: &mut Ui, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0, 18.0), Sense::click());

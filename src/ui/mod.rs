@@ -39,6 +39,7 @@ mod platform;
 mod sidebar;
 mod theme;
 mod top_bar;
+mod widen;
 mod widgets;
 
 use format::{fmt_count, fmt_size};
@@ -69,6 +70,10 @@ enum Action {
     RemovePlace(usize),
     /// Keep the window above other apps, or stop.
     TogglePin,
+    /// Widen the slim window so the sidebar shows.
+    Widen,
+    /// Back to the width from before `Widen`.
+    Narrow,
 }
 
 struct Files {
@@ -129,6 +134,10 @@ pub struct App {
     settings_open: bool,
     /// Narrow window: the slim layout this frame.
     slim: bool,
+    /// After the edge tab widened the window: its left edge and width before.
+    narrow: Option<(f32, f32)>,
+    /// How wide the edge tab makes the window.
+    wide_w: f32,
     /// Output devices, listed when the Settings window opens.
     devices: Vec<String>,
 }
@@ -245,6 +254,8 @@ impl App {
             settings,
             settings_open: false,
             slim: false,
+            narrow: None,
+            wide_w: widen::WIDE_W,
             devices: Vec::new(),
         };
         if added {
@@ -499,6 +510,8 @@ impl App {
                 )));
                 self.save_settings();
             }
+            Action::Widen => self.widen(ctx),
+            Action::Narrow => self.narrow(ctx),
         }
     }
 
@@ -671,11 +684,12 @@ impl eframe::App for App {
                 .size_range(130.0..=400.0)
                 .show(ui, |ui| self.sidebar(ui, &mut actions));
         }
-        egui::CentralPanel::no_frame().show(ui, |ui| {
+        let list = egui::CentralPanel::no_frame().show(ui, |ui| {
             ui.painter()
                 .rect_filled(ui.max_rect(), CornerRadius::ZERO, theme::pal().list_bg);
             self.file_list(ui, &mut actions);
         });
+        self.widen_tab(&ctx, list.response.rect, &mut actions);
 
         if self.settings_open {
             self.settings_window(&ctx);
