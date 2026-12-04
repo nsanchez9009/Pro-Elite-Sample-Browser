@@ -3,7 +3,7 @@ name = "cratedig"
 version = "0.1.0"
 edition = "2024"
 description = "A fast, lightweight sample browser for your own sample library"
-license = "MIT"
+license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]

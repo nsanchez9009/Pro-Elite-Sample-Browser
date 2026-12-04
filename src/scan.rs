@@ -387,7 +387,10 @@ mod tests {
 
     #[test]
     fn cache_round_trip() {
-        let roots = vec![PathBuf::from("/a"), PathBuf::from("/Volumes/Crucial X9/@PACKS")];
+        let roots = vec![
+            PathBuf::from("/a"),
+            PathBuf::from("/Volumes/External SSD/Samples"),
+        ];
         let online = vec![true, false];
         let entries = vec![
             Entry {

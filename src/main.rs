@@ -22,7 +22,8 @@ fn main() -> eframe::Result {
     let extra_places: Vec<PathBuf> = std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
-        .filter_map(|p| match std::fs::canonicalize(&p) {
+        // Not `canonicalize`: on Windows it returns `\\?\` paths.
+        .filter_map(|p| match std::path::absolute(&p) {
             Ok(abs) if abs.is_dir() => Some(abs),
             _ => {
                 eprintln!("cratedig: not a folder, ignoring: {}", p.display());

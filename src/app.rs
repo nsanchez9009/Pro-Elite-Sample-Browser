@@ -1636,17 +1636,28 @@ const REVEAL_LABEL: &str = "Open Containing Folder";
 
 /// Shows the file in the system file manager.
 fn reveal(path: &Path) -> std::io::Result<()> {
-    let mut cmd;
-    if cfg!(target_os = "macos") {
-        cmd = std::process::Command::new("open");
-        cmd.arg("-R").arg(path);
-    } else if cfg!(windows) {
-        cmd = std::process::Command::new("explorer");
-        cmd.arg(format!("/select,{}", path.display()));
-    } else {
-        cmd = std::process::Command::new("xdg-open");
-        cmd.arg(path.parent().unwrap_or(path));
-    }
+    use std::process::Command;
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("open");
+        c.arg("-R").arg(path);
+        c
+    };
+    // Explorer parses its own command line: the path must be quoted after
+    // the comma, which std's argument quoting doesn't do.
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("explorer");
+        c.raw_arg(format!("/select,\"{}\"", path.display()));
+        c
+    };
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(path.parent().unwrap_or(path));
+        c
+    };
     cmd.spawn().map(drop)
 }
 

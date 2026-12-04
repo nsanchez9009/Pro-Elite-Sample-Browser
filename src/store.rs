@@ -73,7 +73,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cratedig-store-{}", std::process::id()));
         let file = dir.join("places.txt");
         let places = vec![
-            PathBuf::from("/Volumes/Crucial X9/@PACKS"),
+            PathBuf::from("/Volumes/External SSD/Samples"),
             PathBuf::from("/Users/me/Samples"),
         ];
         save_places(&file, &places).unwrap();

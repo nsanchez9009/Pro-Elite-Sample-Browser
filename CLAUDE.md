@@ -1,55 +1,37 @@
 # cratedig: context for Claude Code
 
-## What this is
-An open-source sample browser for the owner's own sample library, so FL Studio
-(on Mac) gets what Ableton's browser has: search and filter samples by type,
-preview instantly, drag into the DAW. Will be published on GitHub.
+Open-source (GPL-3.0-or-later) sample browser, laid out like Ableton's browser:
+Places + Library sidebar, Name/Size list, tags + waveform + playback at the
+bottom. For anyone who makes music; macOS and Windows releases, Linux from source.
 
-## Owner's requirements (decided, don't revisit)
-- Looks basically like Ableton's browser: sidebar with Library
-  categories, Places (folders); plain Name/Size list; tags + thin waveform at the
-  bottom. Super basic, no extra features.
-- Uses almost no resources; super optimized and fast. Rust + egui (eframe, glow).
-- Process: UI first to set the scope, then the audio analysis.
-- Owner doesn't want fluff and wants effort spent on code quality.
-
-## Status (v1 written in a cloud session, Dec 2026)
-- Done: indexing + cache, filename tagging, search/filters/sort, folder tree,
-  favorites (hearts; replaced color labels, Dec 2026), preview playback, waveform, keyboard nav, drag-out.
-- Verified on Linux: 31 tests pass, clippy clean, UI exercised under Xvfb,
-  0% idle CPU. 155k-file benchmark: search 1–5 ms, ~19 MB index.
-- NOT yet verified on macOS: audio playback (rodio/CoreAudio) and dragging
-  files into FL Studio (`drag` crate, `src/drag_out.rs`). Check these first.
-
-## Next steps
-1. Set up the toolchain if missing: `xcode-select --install`, then rustup
-   (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`).
-2. Run on the real library:
-   `cargo run --release -- "/Volumes/Crucial X9/@PACKS"`
-   (~155k files, mostly WAV, on an exFAT external SSD; `._*` files are skipped).
-3. Fix whatever the owner reports from real use.
-4. Then the audio-analysis phase: real BPM/key detection, audio-based
-   classification (one-shot vs loop, kick/snare/...), "find similar". An earlier
-   Python prototype did this with numpy (YIN pitch, autocorrelation tempo,
-   Krumhansl-Kessler key, spectral features); port the ideas to Rust, run in
-   the background, cache results keyed by path + size + mtime (`Entry.mtime`
-   is already stored in the index cache for this).
+## Decided (don't revisit)
+- Rust + egui (eframe, glow). Near-zero resources; no idle repaints or CPU.
+- Super basic UI, no fluff; effort goes to code quality.
+- Fully offline: no network, accounts, telemetry or AI services, ever.
+- Pure-Rust, cross-platform dependencies; don't tune to one person's library.
 
 ## Code map
 - `src/naming.rs`: tags from file/folder names (keyword weights by depth)
-- `src/library.rs`: in-memory index (path arena, contiguous folder ranges,
-  precomputed name order), search, sort
-- `src/scan.rs`: folder walk, binary cache (`index.bin`), background indexer
-  (shows cache first, rescans, keeps entries of offline roots)
-- `src/audio.rs`: symphonia decode on a worker thread, peaks, rodio playback;
-  audio device closes after 20 s idle
-- `src/favorites.rs`, `src/store.rs`: favorites (seeded once from old labels.tsv), places, atomic writes
+- `src/library.rs`: index (path arena, folder ranges, name order), search, tag filters, favorites
+- `src/scan.rs`: folder walk, `index.bin`, background indexer
+- `src/analysis/`: `features.rs` (STFT/YIN/onsets/MFCC), `tempo.rs` (bpm-key; short clips tiled),
+  `classify.rs` (rules + softmax model fitted on clearly named samples, `combine` merges with names),
+  `cache.rs` (`analysis.bin`, 8-bit packed; bump `ANALYSIS_VERSION` on any result change),
+  `mod.rs` (Analyzer: background workers, pause, priority), `eval.rs` (ignored accuracy harness)
+- `src/audio.rs`: symphonia decode, peaks, rodio playback (loop, seek); device closes after 20 s idle
+- `src/favorites.rs`, `src/settings.rs`, `src/store.rs`: saved state, atomic writes
 - `src/app.rs`: the UI (actions collected during drawing, applied after)
-- Data: `~/Library/Application Support/cratedig/`
+- Packaging: `scripts/bundle-macos.sh`, `packaging/macos/Info.plist`, `.github/workflows/`
 
 ## Conventions
-- `cargo fmt`, `cargo clippy --all-targets` (keep at zero warnings), `cargo test`.
-- `cargo test --release -- --ignored --nocapture` prints 155k-file timings.
-- Nothing heavy on the UI thread; nothing that repaints when idle.
-- egui is 0.38 (API differs from older docs: `App::ui`, `Panel::left(..).show(ui, ..)`,
-  `Id::unique`). Check the crate source in `~/.cargo/registry` when unsure.
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (CI runs all three on mac/win/linux).
+- Windows check from a Mac: `cargo clippy --all-targets --target x86_64-pc-windows-msvc`.
+- Accuracy eval: see CONTRIBUTING.md (`eval_analyze`, then `eval_library`).
+- egui 0.38: `App::ui`, `Panel::left(..).show(ui, ..)`, `ui.scope_id()` (not `ui.id()`/`Id::new`).
+  Check the crate source in `~/.cargo/registry` when unsure.
+- Commits use the GitHub noreply email.
+
+## Known limits
+- Audio-only drum-type tagging is ~50% right across packs (names are noisy labels);
+  loop/one-shot ~99%. Names always win.
+- Drag-out unsupported on Linux. macOS app is ad-hoc signed, not notarized.
