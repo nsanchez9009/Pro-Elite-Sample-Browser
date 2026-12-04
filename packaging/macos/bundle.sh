@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds a universal "Pro Elite Sample Browser.app" and zips it into dist/.
+# Builds a universal "Pro Elite Sample Browser.app", zipped into dist/.
 #   packaging/macos/bundle.sh 0.1.0
 set -eu
 version="${1:?usage: packaging/macos/bundle.sh VERSION}"
@@ -21,4 +21,6 @@ cp packaging/macos/cratedig.icns "$app/Contents/Resources/"
 codesign --force --deep --sign - "$app"
 zip="dist/pro-elite-sample-browser-$version-macos-universal.zip"
 ditto -c -k --keepParent "$app" "$zip"
+# Keep only the zip, so macOS doesn't list a second copy of the app.
+rm -rf "$app"
 echo "$zip"
