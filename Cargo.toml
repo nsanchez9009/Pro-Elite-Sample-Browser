@@ -10,7 +10,7 @@ publish = false
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "persistence"] }
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
 symphonia = { version = "0.6", default-features = false, features = ["wav", "aiff", "pcm", "adpcm", "flac", "mp3", "ogg", "vorbis"] }
-walkdir = "2.5"
+walkdir = "3.0"
 realfft = "3"
 bpm-key = { version = "0.1", default-features = false }
 # Must match the version eframe implements (for handing the window to `drag`).
